@@ -1,0 +1,82 @@
+name: Propose framework update
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: propose-framework-update
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      candidate: ${{ steps.plan.outputs.candidate }}
+      manifest: ${{ steps.release.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Read the framework main branch
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/pwa-framework
+          ref: main
+          path: framework
+          fetch-depth: 0
+          persist-credentials: false
+          token: ${{ secrets.FRAMEWORK_READ_TOKEN || github.token }}
+      - name: Compare the Git pin and check for prior proposals
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pinned=$(git rev-parse HEAD:framework)
+          candidate=$(git -C framework rev-parse HEAD)
+          if [[ "$pinned" == "$candidate" ]]; then
+            echo "Framework is current."
+            exit 0
+          fi
+          git -C framework merge-base --is-ancestor "$pinned" "$candidate" || {
+            echo "::error::Framework history diverged. Review the new main branch manually."
+            exit 1
+          }
+          node .github/scripts/framework-update.mjs plan "$candidate"
+      - name: Regenerate the app release
+        if: steps.plan.outputs.candidate
+        run: node framework/kit.mjs sync
+      - uses: ./.github/actions/test-app
+        if: steps.plan.outputs.candidate
+      - name: Capture tested manifest
+        if: steps.plan.outputs.candidate
+        id: release
+        run: echo "manifest=$(base64 -w0 pwa-release.js)" >> "$GITHUB_OUTPUT"
+
+  propose:
+    needs: verify
+    if: needs.verify.outputs.candidate && needs.verify.outputs.manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # No framework checkout or candidate code execution in the write job.
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Create a draft pull request for the tested revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ needs.verify.outputs.candidate }}
+          RELEASE: ${{ needs.verify.outputs.manifest }}
+        run: node .github/scripts/framework-update.mjs propose "$CANDIDATE"

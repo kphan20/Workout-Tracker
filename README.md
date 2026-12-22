@@ -2,6 +2,41 @@
 
 A static workout logger. Run `python -m http.server 8000` in this folder and visit `http://localhost:8000/`. No build step or backend is needed.
 
+## Semi-automatic updates with GitHub Actions
+
+Both workflows live in the tracker. The framework repository needs no workflow, webhook or permission to write to the tracker. The default setup assumes two repositories under the same owner, a framework named **pwa-framework**, and **main** as the default branch of both.
+
+### First publish
+
+1. Create empty repositories on GitHub. Push the sibling framework first so the tracked commit exists before the tracker runs. The example uses the owner already configured in the tracker.
+2. In the tracker, go to **Settings → Actions → General → Workflow permissions** and enable **Allow GitHub Actions to create and approve pull requests**. The update job creates drafts and never approves or merges them.
+3. For a private framework, add a tracker Actions secret named `FRAMEWORK_READ_TOKEN`. Use a fine-grained token limited to the framework with read access to Contents. No extra token is needed for a public framework.
+4. From this tracker directory, after creating the empty repositories, run the following. Skip the first command if the framework already has the correct origin.
+
+```sh
+git -C ../pwa-framework remote add origin https://github.com/kphan20/pwa-framework.git
+git -C ../pwa-framework push -u origin main
+git remote -v
+git push -u origin main
+git submodule sync -- framework
+```
+
+The tracker already points to `https://github.com/kphan20/Workout-Tracker.git`. Change that origin before pushing if you use another URL. The final sync changes this checkout's local submodule remote to the GitHub sibling. For a different framework name update .gitmodules, both workflow checkout targets and the comparison link in .github/scripts/framework-update.mjs.
+
+### Reviewing updates
+
+[Propose framework update](.github/workflows/framework-update.yml) checks the framework's main branch at 00:23, 06:23, 12:23 and 18:23 UTC. Use **Actions → Propose framework update → Run workflow** on the default branch to check immediately. An up-to-date tracker exits without a PR. GitHub can delay scheduled runs.
+
+On a newer descendant commit, a read-only job regenerates the manifest, checks the release, runs automation tests and exercises the app in Chrome. A separate job proposes the tested submodule commit and manifest in a draft PR. Review the framework diff and test run, mark the PR ready, then merge manually. A failed test or diverged history stops the update. There is no automatic merge.
+
+Only one framework proposal is open at a time. A newer release waits until you merge or close the open PR. Closing declines that particular commit. Reopen the original PR to reconsider it. Re-run the workflow if access or permissions prevented creation. The workflow preserves existing branch edits. If the integration changes the release manifest format itself, update the validator and tests manually.
+
+### Optional Pages deployment
+
+Select **Settings → Pages → Source → GitHub Actions**, then set a repository Actions **variable** named `PAGES_ENABLED` to `true`. Run **Actions → Publish Repbook** once for the first deployment. Subsequent pushes to main, including manual PR merges, run [Publish Repbook](.github/workflows/pages.yml). It checks out the exact reviewed framework commit, repeats the checks, and publishes just the static files from pwa.json plus the worker and release manifest. The browser receives the normal service worker update after deployment. Client-side framework files are visible to site visitors even if the source repository is private.
+
+Run `node --test tests/framework-update.test.mjs` locally to exercise the proposal logic without GitHub access. The browser suite requires Chrome and Playwright.
+
 ## Local repositories
 
 The framework is a separate repository in `../pwa-framework`. Repbook pins a commit of that repository in the `framework/` submodule. The current checkout uses the local sibling as its framework remote. The tracked relative URL resolves against the tracker clone source, so clone from the local tracker while the framework is unpublished.
@@ -14,7 +49,7 @@ git -c protocol.file.allow=always clone --recurse-submodules ./workout_tracker .
 
 Avoid running `git submodule sync` in the original checkout while its origin is GitHub and the framework is local. It would replace the configured local source. Before publishing, publish the framework commit first, verify the submodule URL, and include the submodule in the Pages checkout. Neither repository needs a server at runtime beyond static file hosting.
 
-## Update the framework
+## Update the framework manually
 
 Make and commit shared changes in the sibling repository. From the tracker, fetch and pin the new commit, regenerate the offline manifest, and test before committing the updated pointer.
 
