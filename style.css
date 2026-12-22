@@ -12,6 +12,11 @@
 .done{box-shadow:inset 0 0 0 2px var(--ink)}
 .fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .note{white-space:pre-wrap;overflow-wrap:anywhere}
+.custom-label{display:block;color:var(--accent);font-size:12px;font-weight:500}
+.edit-label{color:var(--accent)}
+.list .item span:first-child{flex:1;min-width:0}
+.list .row .item{min-width:0}
+.list .row .soft{flex:none}
 .chart{width:100%;height:auto;display:block;margin:20px 0 4px}
 @media(max-width:850px){
 .tile{padding:15px;gap:10px}

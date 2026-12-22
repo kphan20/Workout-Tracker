@@ -151,27 +151,74 @@ function render(){
  const page=PWA.navigation(tabs,icon);
  main.innerHTML=page==='history'?historyPage():page==='progress'?progress():db.active?active(db.active):home();
 }
-function picker(add){
+function picker(add,query=''){
  const all=library();
  show(add?'Add exercise':'Exercise library','<input type="search" placeholder="Search exercises" aria-label="Search exercises"><div class="list"></div>'+button(add?'createAdd':'create',icon('plus')+'New exercise','primary wide'));
  const search=modal.querySelector('input');
+ search.value=query;
  function refresh(){
-  $('.list').innerHTML=all.map((e,i)=>e.name.toLowerCase().includes(search.value.trim().toLowerCase())?'<button class="item" data-action="'+(add?'pick':'info')+'" data-i="'+i+'"><span>'+esc(e.name)+'</span><small>'+(e.time?'Time':'Reps')+'</small></button>':'').join('')||'<p>No exercises found.</p>';
+  const term=search.value.trim().toLowerCase();
+  $('.list').innerHTML=all.map((e,i)=>{
+   if(!e.name.toLowerCase().includes(term))return '';
+   const custom=db.custom.includes(e);
+   const row=button(add?'pick':custom?'editExercise':'info',
+    '<span>'+esc(e.name)+(custom?'<small class="custom-label">Custom</small>':'')+'</span>'+
+    '<small>'+(e.time?'Time':'Reps')+'</small>'+(custom&&!add?'<span class="edit-label">Edit</span>':''),'item',i);
+   if(!add||!custom)return row;
+   return '<div class="row">'+row+button('editFromPicker','Edit','soft',i)+'</div>';
+  }).join('')||'<p>No exercises found.</p>';
  }
  search.oninput=refresh;
  refresh();
 }
-function create(add){
+function exerciseForm(add,entry=null){
+ if(entry&&!db.custom.includes(entry))return;
  const query=modal.querySelector('input').value;
- show('New exercise','<form><label>Name<input required maxlength="80" value="'+esc(query)+'"></label><label>Track by<select><option>Reps</option><option>Time (seconds)</option></select></label><button class="primary wide">'+(add?'Create and add':'Create exercise')+'</button></form>');
- $('form').onsubmit=event=>{
+ // The library and progress charts use the exercise name as their shared key.
+ const items=[...db.history,...db.plans,db.active,db.edit?.draft].flatMap(w=>w?.items??[]);
+ const linked=entry?items.filter(item=>item.name===entry.name):[];
+ const locked=linked.some(item=>item.sets.some(set=>set.result!==''));
+ show(entry?'Edit exercise':'New exercise',
+  '<form><label>Name<input required maxlength="80" value="'+esc(entry?.name??query)+'"></label>'+
+  '<label>Track by<select '+(locked?'disabled':'')+'><option>Reps</option><option '+(entry?.time?'selected':'')+'>Time (seconds)</option></select></label>'+
+  (linked.length?'<p>Renaming updates this exercise in all workouts and plans.</p>':'')+
+  (locked?'<p>Tracking is locked because this exercise already has reps or time entered.</p>':'')+
+  '<button class="primary wide">'+(entry?'Save changes':add?'Create and add':'Create exercise')+'</button></form>'+
+  (entry?button('deleteExercise','Delete exercise','danger wide'):'')+
+  button('backToPicker','Cancel','wide'));
+ const form=modal.querySelector('form');
+ modal.querySelector('[data-action=backToPicker]').onclick=()=>picker(add,query);
+ if(entry)modal.querySelector('[data-action=deleteExercise]').onclick=()=>{
+  if(!confirm('Delete “'+entry.name+'” from the library? Existing workouts, progress and plans will be kept.'))return;
+  db.custom.splice(db.custom.indexOf(entry),1);
+  save();
+  picker(add);
+ };
+ form.onsubmit=event=>{
   event.preventDefault();
-  const name=$('form input').value.trim();
-  if(!name||library().some(e=>e.name.toLowerCase()===name.toLowerCase())) return alert('Enter a unique exercise name.');
-  const entry={name,time:!!$('form select').selectedIndex};
-  db.custom.push(entry);
-  if(add) appendExercise(entry);
-  else {save();picker(false);}
+  const name=form.querySelector('input').value.trim();
+  const time=locked?entry.time:!!form.querySelector('select').selectedIndex;
+  const matches=e=>e.name.toLowerCase()===name.toLowerCase();
+  if(!name||library().some(e=>e!==entry&&matches(e)))return alert('Enter a unique exercise name.');
+  const retained=items.filter(e=>e.name!==entry?.name&&matches(e));
+  if(retained.length){
+   if(entry||retained.some(e=>e.name!==name||e.time!==time)){
+    return alert('That name is used by a saved workout or plan. Choose a different name or recreate the original exercise with its exact name and tracking type.');
+   }
+   if(!confirm('Restore “'+name+'” to the library and reconnect its existing workouts and plans?'))return;
+  }
+  if(entry){
+   if(exercise===entry.name)exercise=name;
+   for(const item of [entry,...linked])Object.assign(item,{name,time});
+   save();
+   render();
+   picker(add);
+  }else{
+   const created={name,time};
+   db.custom.push(created);
+   if(add)appendExercise(created);
+   else {save();picker(false);}
+  }
  };
 }
 function appendExercise(entry){
@@ -306,7 +353,8 @@ document.onclick=event=>{
   case 'settings':return settings();
   case 'library':return picker(false);
   case 'add':return picker(true);
-  case 'create':case 'createAdd':return create(action==='createAdd');
+  case 'create':case 'createAdd':return exerciseForm(action==='createAdd');
+  case 'editExercise':case 'editFromPicker':return exerciseForm(action==='editFromPicker',library()[i]);
   case 'pick':return appendExercise(library()[i]);
   case 'info':{
    const e=library()[i];
@@ -368,6 +416,7 @@ document.onclick=event=>{
    break;
   case 'delete':if(confirm('Permanently delete this workout?'))db.history.splice(i,1);break;
   case 'finish':return finish(w);
+  default:return;
  }
  save();render();
 };

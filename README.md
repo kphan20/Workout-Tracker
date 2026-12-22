@@ -80,6 +80,12 @@ The app saves each edit in browser localStorage, scoped by site and path. No wor
 
 Edit routines, timed and exercises near the top of app.js to change the defaults. Exercise names link history across workouts. Time, rest and tempo are in seconds. RIR means reps in reserve. Each chart point represents the highest value for the selected metric in one workout. Weight charts convert to the current unit.
 
+## Custom exercises
+
+In **Exercise library**, select a custom exercise to rename or delete it. During a workout, choose **Add exercise** and tap **Edit** beside its name. Renaming updates workouts, plans, drafts and progress together. You can change between reps and time while all linked results are blank. Built-in exercises are read-only.
+
+Deleting removes the library entry and keeps existing workouts and plans. To reconnect them, recreate the exercise with the exact name and tracking type and confirm the prompt.
+
 ## Browser checks
 
 With Playwright available to Node and Chrome installed, run `node tests/smoke.cjs` from the project root. The test starts its own loopback server, uses a disposable browser context and simulates a new worker version.
