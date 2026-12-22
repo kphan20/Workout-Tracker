@@ -2,48 +2,42 @@
 
 A static workout logger. Run `python -m http.server 8000` in this folder and visit `http://localhost:8000/`. No build step or backend is needed.
 
-## Reuse the PWA kit
+## Local repositories
 
-From this repository with Node 20, create a sibling app in a new folder.
+The framework is a separate repository in `../pwa-framework`. Repbook pins a commit of that repository in the `framework/` submodule. The current checkout uses the local sibling as its framework remote. The tracked relative URL resolves against the tracker clone source, so clone from the local tracker while the framework is unpublished.
 
-```sh
-node kit.mjs create ../my-notes
-```
-
-The new folder is a standalone static Notes app with no workout code. Customize the name in index.html and manifest.webmanifest, replace the placeholder icons, and edit app.js and style.css. Set theme overrides in style.css after pwa.css. Each app needs its own URL path. Keep the ID in pwa.json and the storage key stable after launch.
-
-### Roll out changes
-
-Edit pwa.css, pwa.js or pwa-worker.js in this repository. From here, list each local checkout you want to update. Include the dot to update Repbook too.
+For a trusted local copy, run the following from the directory containing both repositories. The file transport setting applies only to this command.
 
 ```sh
-node kit.mjs check . ../my-notes ../another-app
-node kit.mjs sync . ../my-notes ../another-app
-node kit.mjs check . ../my-notes ../another-app
+git -c protocol.file.allow=always clone --recurse-submodules ./workout_tracker ./tracker-copy
 ```
 
-Check prints files that would change and returns a nonzero exit code for changes or conflicts. Sync checks all destinations first. It updates shared JS and CSS, generates sw.js and records managed file hashes in each child's pwa-lock.json. Commit the lock file with each app. If sync detects a hand edit to a managed file, move it to app code or the shared source and restore the managed file from version control before retrying. Run sync for an individual app after local changes too.
+Avoid running `git submodule sync` in the original checkout while its origin is GitHub and the framework is local. It would replace the configured local source. Before publishing, publish the framework commit first, verify the submodule URL, and include the submodule in the Pages checkout. Neither repository needs a server at runtime beyond static file hosting.
 
-Review, test and publish each changed repository. Sync does not push or deploy. Each installed app gets the update from its own host. Existing apps continue working with their last published kit until you update them.
+## Update the framework
 
-| Files | Ownership |
-| --- | --- |
-| pwa.css, pwa.js | Shared theme, components, navigation, storage key helper, notifications and worker registration |
-| pwa-worker.js | Shared offline logic embedded in each generated sw.js |
-| starter/ | Starting files copied only when creating a new app |
-| index.html, manifest.webmanifest, icons, app.js, style.css, pwa.json | Owned by each app, preserved during sync |
+Make and commit shared changes in the sibling repository. From the tracker, fetch and pin the new commit, regenerate the offline manifest, and test before committing the updated pointer.
 
-Keep the nav, main, aside and #toast elements in the shell. Use PWA.navigation with an array of tab IDs, PWA.toast for short messages and PWA.storageKey for path-scoped local storage. Changes to the starter HTML or manifest only affect new projects. Document any markup requirements for existing apps when making a breaking kit change.
+```sh
+git -C framework fetch origin
+git -C framework switch --detach origin/main
+node framework/kit.mjs sync
+node framework/kit.mjs check
+node tests/smoke.cjs
+git add framework pwa-release.js
+```
 
-Run `node tests/kit.cjs` to test propagation and conflict detection in temporary projects.
+To start another project, run `node ../pwa-framework/kit.mjs create ../my-notes`. The starter is copied only once. See [framework documentation](framework/README.md) for details.
 
-## Publish and install
+## Overrides
 
-Push the project to GitHub and configure Pages to serve the root of main over HTTPS. Open the published URL in Safari and use Share -> Add to Home Screen. Launch the installed app online once before training offline. Use the installed app consistently, as Safari and the installed app may have separate storage.
+- **Storage** is selected in pwa.config.js. The default local adapter uses the original repbook:v1 key scoped to the site path. Replace it with `PWA.storage.indexedDB('repbook')`, `PWA.storage.memory()` or an object providing asynchronous get, set and remove methods for string values. Repbook owns JSON serialization and queues writes. Export a backup before changing adapters and restore it afterward. Changing adapters does not migrate data.
+- **Service worker** behavior belongs to sw.js. Change the caching strategy, specify excludedPaths or handleFetch, or replace the entire file. Registration is explicit in pwa.config.js. If the filename changes, also set worker in pwa.json. A custom worker can use the generated release manifest or handle its own updates.
+- **Releases** require `node framework/kit.mjs sync` after changing offline assets, the worker or the submodule. List extra assets in pwa.json. The command writes only pwa-release.js. Commit this file alongside app changes. Run `node framework/kit.mjs check` to detect stale releases.
 
-## Updates
+## Install
 
-Run `node kit.mjs sync` before publishing. This regenerates sw.js with a content-based cache version. List additional offline files in pwa.json. Run `node kit.mjs check` to detect stale output. Push the changes together. On launch or return to the foreground, the browser checks the worker. Once the new files are cached, tap Reload now to activate them. With all app windows closed, the waiting worker can activate automatically. Keep the local storage key stable across releases and migrate the data if the schema changes.
+Open the published HTTPS URL in Safari and choose Share → Add to Home Screen. Launch the installed app online once before training offline. Use the installed app consistently because Safari and the installed app may have separate storage. When an update is ready, tap Reload now.
 
 ## Data
 

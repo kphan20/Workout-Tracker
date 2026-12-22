@@ -1,4 +1,5 @@
 'use strict';
+(async function startRepbook(){
 const paths = {
  workout:'M3 8l5-5m-7 3 7 7M5 2l7 7m0 6 7 7m-3-11 7 7m-7 3 5-5M8 8l8 8',
  history:'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2',
@@ -27,13 +28,28 @@ const button = (act,title,cls='',i='') => '<button type="button" class="'+cls+'"
 const key = PWA.storageKey('repbook:v1');
 const empty = () => ({version:1,unit:'lb',custom:[],history:[],plans:[],active:null});
 let db, exercise, metric='result';
-try { db=JSON.parse(localStorage.getItem(key)) || empty(); }
+const storage=window.repbookStorage;
+try { db=JSON.parse(await storage.get(key)) || empty(); }
 catch { main.textContent='Cannot read local data. Check browser storage permissions before continuing.'; throw Error('Storage unavailable'); }
 db.plans ??= [];
+// Snapshot before queuing so a slower adapter cannot reorder autosaves.
+let pending=Promise.resolve();
+function warnUnsaved(event){
+ event.preventDefault();
+ event.returnValue=true;
+}
 function save(){
- try { localStorage.setItem(key,JSON.stringify(db)); }
- catch { alert('Changes could not be saved. Export a backup in Settings before leaving this page.'); return false; }
- return true;
+ const snapshot=JSON.stringify(db);
+ window.addEventListener('beforeunload',warnUnsaved);
+ pending=pending.then(()=>storage.set(key,snapshot)).then(()=>true,()=>{
+  alert('Changes could not be saved. Export a backup in Settings before leaving this page.');
+  return false;
+ });
+ const thisSave=pending;
+ thisSave.then(saved=>{
+  if(saved&&pending===thisSave)window.removeEventListener('beforeunload',warnUnsaved);
+ });
+ return thisSave;
 }
 const {toast}=PWA;
 function library(){
@@ -179,7 +195,7 @@ function settings(){
    validate(data);
    if(confirm('Replace all local workouts and exercises with this backup?')){
     const old=db; db=data;
-    if(!save()){db=old;return;}
+    if(!await save()){db=old;return;}
     modal.close();render();toast('Backup restored');
    }
   }catch{alert('Invalid Repbook backup.');}
@@ -211,7 +227,7 @@ function validate(data){
   }
  }
 }
-function saveHistoryEdit(w){
+async function saveHistoryEdit(w){
  const original=db.history[db.edit.index];
  const start=w.day===localDay(new Date(original.start))
   ?original.start:Math.min(Date.now(),+new Date(w.day+'T12:00'));
@@ -222,7 +238,7 @@ function saveHistoryEdit(w){
  history.sort((a,b)=>b.start-a.start);
  const previous=db;
  db={...db,history,edit:null};
- if(!save()){db=previous;return;}
+ if(!await save()){db=previous;return;}
  render();
  window.scrollTo(0,0);
  toast('Workout updated');
@@ -359,6 +375,7 @@ document.onclick=event=>{
  save();render();
 };
 window.onhashchange=()=>{modal.close();render();window.scrollTo(0,0);};
-window.addEventListener('storage',e=>{if(e.key===key)location.reload();});
+storage.subscribe?.(key,()=>location.reload());
 $('.icon').innerHTML=icon('settings');
 render();
+})();

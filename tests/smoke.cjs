@@ -1,11 +1,31 @@
-let version=0;
+let version=0, custom=false;
 const server=require('node:http').createServer((req,res)=>{
  const file=req.url.slice(1)||'index.html';
- if(!/^[\w-]+\.(js|css|png|html|webmanifest|svg)$/.test(file)||!require('fs').existsSync(file)){res.writeHead(404);return res.end()}
+ if(!/^(?:framework\/)?[\w.-]+\.(js|css|png|html|webmanifest|svg)$/.test(file)||!require('fs').existsSync(file)){res.writeHead(404);return res.end()}
  res.setHeader('Content-Type',({'js':'text/javascript','css':'text/css','html':'text/html','svg':'image/svg+xml','png':'image/png','webmanifest':'application/manifest+json'})[file.split('.').pop()]||'text/plain');
+ if(custom&&file==='pwa.config.js')return res.end(`
+   const backend=PWA.storage.indexedDB('custom');
+   window.repbookStorage={
+     get:key=>backend.get(key),
+     async set(key,value){
+       if(value.includes('Slow write'))await new Promise(done=>setTimeout(done,100));
+       await backend.set(key,value);
+     },
+     remove:key=>backend.remove(key)
+   };
+   PWA.install();
+ `);
+ if(custom&&file==='sw.js')return res.end(`
+   importScripts('./pwa-release.js','./framework/pwa-worker.js');
+   PWAWorker.initialize({...self.PWA_RELEASE, strategy:'network-first',
+     handleFetch(request,fallback){
+       return request.url.endsWith('/probe')?new Response('custom worker'):fallback();
+     }
+   });
+ `);
  const data=require('fs').readFileSync(file);
- res.end(file==='sw.js'&&version?data.toString().replace(/prefix \+ '[a-f0-9]+'/, "prefix + 'test-update'"):data);
-}).listen(8792,'127.0.0.1');
+ res.end(file==='pwa-release.js'&&version?data.toString().replace(/"version": "[a-f0-9]+"/, '"version": "test-update"'):data);
+}).listen(0,'127.0.0.1');
 const {chromium}=require('playwright'),assert=require('node:assert/strict');
 (async()=>{
  const browser=await chromium.launch({channel:'chrome'});
@@ -17,8 +37,17 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
  p.on('dialog',d=>d.accept());
  const click=s=>p.locator(s).first().click(), act=s=>click('[data-action="'+s+'"]');
  const fill=(k,v)=>p.locator('[data-field="'+k+'"]').last().fill(v);
- await p.goto('http://127.0.0.1:8792/');
+ await p.goto('http://127.0.0.1:'+server.address().port+'/');
  await p.evaluate(()=>navigator.serviceWorker.ready);
+ await p.evaluate(async()=>{
+  if(PWA.storageKey('repbook:v1')!=='repbook:v1:/')throw Error('Legacy key changed');
+  for(const adapter of [PWA.storage.memory(),PWA.storage.indexedDB('test'),PWA.storage.local()]){
+   await adapter.set('probe','ok');
+   if(await adapter.get('probe')!=='ok')throw Error('Read failed');
+   await adapter.remove('probe');
+   if(await adapter.get('probe')!==null)throw Error('Remove failed');
+  }
+ });
  
  for(const width of [320,375,430,720,768,1024]){await p.setViewportSize({width,height:820});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}
  await p.setViewportSize({width:1360,height:940});
@@ -79,9 +108,32 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
  console.log('Workout, progress, offline, backup and routine passed');
  version++;
  await p.evaluate(async()=>{await (await navigator.serviceWorker.ready).update()});
- await act('update');await p.waitForFunction(async()=> (await caches.keys()).some(k=>k.endsWith(':test-update')));
+ await Promise.all([p.waitForEvent('load'),act('update')]);
+ assert(await p.evaluate(async()=> (await caches.keys()).some(k=>k.endsWith(':test-update'))));
  await p.reload();assert.equal(await p.locator('[data-field=result]').last().inputValue(),'17');
  console.log('Update passed');
+ await context.close();
+ custom=true;
+ const other=await browser.newContext();
+ const q=await other.newPage();
+ q.setDefaultTimeout(5000);
+ await q.goto('http://127.0.0.1:'+server.address().port+'/');
+ await q.waitForFunction(()=>!!navigator.serviceWorker.controller);
+ assert.equal(await q.evaluate(async()=> (await fetch('./probe')).text()),'custom worker');
+ await q.locator('[data-action=start]').first().click();
+ await q.fill('#name','Slow write');
+ await q.fill('#name','Final write');
+ await q.evaluate(async()=>{
+  const deadline=Date.now()+5000;
+  while(JSON.parse(await repbookStorage.get('repbook:v1:/'))?.active?.name!=='Final write'){
+   if(Date.now()>deadline)throw Error('Queued writes did not complete');
+   await new Promise(resolve=>setTimeout(resolve,20));
+  }
+ });
+ assert.equal(await q.evaluate(()=>localStorage.getItem('repbook:v1:/')),null);
+ await other.setOffline(true);
+ await q.reload();
+ assert.equal(await q.inputValue('#name'),'Final write');
+ console.log('Custom async adapter and worker override passed offline');
  }finally{server.close();await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})
-
