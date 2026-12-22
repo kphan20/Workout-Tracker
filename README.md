@@ -21,7 +21,7 @@ git push -u origin main
 git submodule sync -- framework
 ```
 
-The tracker already points to `https://github.com/kphan20/Workout-Tracker.git`. Change that origin before pushing if you use another URL. The final sync changes this checkout's local submodule remote to the GitHub sibling. For a different framework name update .gitmodules, both workflow checkout targets and the comparison link in .github/scripts/framework-update.mjs.
+The tracker already points to `https://github.com/kphan20/Workout-Tracker.git`. Change that origin before pushing if you use another URL. The final sync applies the framework URL from .gitmodules to the local checkout. For a different framework repository, update .gitmodules, both workflow checkout targets and the comparison link in .github/scripts/framework-update.mjs.
 
 ### Reviewing updates
 
@@ -37,21 +37,19 @@ Select **Settings → Pages → Source → GitHub Actions**, then set a reposito
 
 Run `node --test tests/framework-update.test.mjs` locally to exercise the proposal logic without GitHub access. The browser suite requires Chrome and Playwright.
 
-## Local repositories
+## Clone with the framework
 
-The framework is a separate repository in `../pwa-framework`. Repbook pins a commit of that repository in the `framework/` submodule. The current checkout uses the local sibling as its framework remote. The tracked relative URL resolves against the tracker clone source, so clone from the local tracker while the framework is unpublished.
-
-For a trusted local copy, run the following from the directory containing both repositories. The file transport setting applies only to this command.
+Repbook pins a commit of [pwa-framework](https://github.com/kphan20/pwa-framework) in the `framework/` submodule. The absolute URL in .gitmodules keeps the same framework source when you fork the tracker.
 
 ```sh
-git -c protocol.file.allow=always clone --recurse-submodules ./workout_tracker ./tracker-copy
+git clone --recurse-submodules https://github.com/kphan20/Workout-Tracker.git
 ```
 
-Avoid running `git submodule sync` in the original checkout while its origin is GitHub and the framework is local. It would replace the configured local source. Before publishing, publish the framework commit first, verify the submodule URL, and include the submodule in the Pages checkout. Neither repository needs a server at runtime beyond static file hosting.
+For an existing checkout, run `git submodule sync -- framework` followed by `git submodule update --init framework`.
 
 ## Update the framework manually
 
-Make and commit shared changes in the sibling repository. From the tracker, fetch and pin the new commit, regenerate the offline manifest, and test before committing the updated pointer.
+Commit and push shared changes in the framework repository. From the tracker, fetch and pin the new commit, regenerate the offline manifest, and test before committing the updated pointer.
 
 ```sh
 git -C framework fetch origin

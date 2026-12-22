@@ -1,3 +1,3 @@
 [submodule "framework"]
 	path = framework
-	url = ../pwa-framework
+	url = https://github.com/kphan20/pwa-framework.git
