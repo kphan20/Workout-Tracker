@@ -21,7 +21,6 @@ jobs:
       pull-requests: read
     outputs:
       candidate: ${{ steps.plan.outputs.candidate }}
-      manifest: ${{ steps.release.outputs.manifest }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -51,19 +50,12 @@ jobs:
             exit 1
           }
           node .github/scripts/framework-update.mjs plan "$candidate"
-      - name: Regenerate the app release
-        if: steps.plan.outputs.candidate
-        run: node framework/kit.mjs sync
       - uses: ./.github/actions/test-app
         if: steps.plan.outputs.candidate
-      - name: Capture tested manifest
-        if: steps.plan.outputs.candidate
-        id: release
-        run: echo "manifest=$(base64 -w0 pwa-release.js)" >> "$GITHUB_OUTPUT"
 
   propose:
     needs: verify
-    if: needs.verify.outputs.candidate && needs.verify.outputs.manifest
+    if: needs.verify.outputs.candidate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -78,5 +70,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ needs.verify.outputs.candidate }}
-          RELEASE: ${{ needs.verify.outputs.manifest }}
         run: node .github/scripts/framework-update.mjs propose "$CANDIDATE"

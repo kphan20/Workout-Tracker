@@ -1,5 +1,5 @@
 'use strict';
-// App-owned. Replace this file entirely for a custom worker.
+// Actions builds pwa-release.js from the app and pinned framework before deployment.
 importScripts('./pwa-release.js', './framework/pwa-worker.js');
 PWAWorker.initialize({
   ...self.PWA_RELEASE,
