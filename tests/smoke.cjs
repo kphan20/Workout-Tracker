@@ -30,6 +30,20 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
 (async()=>{
  const browser=await chromium.launch({channel:'chrome'});
  try{
+ const url='http://127.0.0.1:'+server.address().port+'/';
+ const evening=await browser.newContext({timezoneId:'America/New_York'});
+ const local=await evening.newPage();
+ await local.clock.setFixedTime(new Date('2027-01-01T02:00:00Z'));
+ await local.goto(url);
+ await local.click('[data-action=plan]');
+ assert.equal(await local.inputValue('#day'),'2026-12-31');
+ assert.equal(await local.getAttribute('#day','min'),'2026-12-31');
+ await local.click('[data-action=settings]');
+ const backup=local.waitForEvent('download');
+ await local.click('[data-action=export]');
+ assert.equal((await backup).suggestedFilename(),'repbook-2026-12-31.json');
+ await evening.close();
+ console.log('Local date for planning and backup filenames passed across UTC midnight');
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  const p=await context.newPage();
  p.setDefaultTimeout(10000);
@@ -38,7 +52,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
  p.on('dialog',d=>d.accept());
  const click=s=>p.locator(s).first().click(), act=s=>click('[data-action="'+s+'"]');
  const fill=(k,v)=>p.locator('[data-field="'+k+'"]').last().fill(v);
- await p.goto('http://127.0.0.1:'+server.address().port+'/');
+ await p.goto(url);
  await p.evaluate(()=>navigator.serviceWorker.ready);
  await p.evaluate(async()=>{
   if(PWA.storageKey('repbook:v1')!=='repbook:v1:/')throw Error('Legacy key changed');
@@ -122,7 +136,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
  const q=await other.newPage();
  q.on('pageerror',e=>errors.push(e.message));
  q.setDefaultTimeout(5000);
- await q.goto('http://127.0.0.1:'+server.address().port+'/');
+ await q.goto(url);
  await q.waitForFunction(()=>!!navigator.serviceWorker.controller);
  assert.equal(await q.evaluate(async()=> (await fetch('./probe')).text()),'custom worker');
  await q.locator('[data-action=start]').first().click();

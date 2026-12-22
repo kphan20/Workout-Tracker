@@ -51,7 +51,7 @@ function save(){
  });
  return thisSave;
 }
-const {toast}=PWA;
+const {toast,localDay}=PWA;
 function library(){
  return [...exercises.map(name=>({name,time:timed.includes(name)})),...db.custom].sort((a,b)=>a.name.localeCompare(b.name));
 }
@@ -74,9 +74,6 @@ function week(){
  }
  const n=db.history.filter(w=>w.start>=start && w.start<day).length;
  return '<div class="row section"><h2>This week</h2><small>'+n+' workout'+(n===1?'':'s')+'</small></div><div class="days card">'+html+'</div>';
-}
-function localDay(d=new Date()){
- return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 }
 function planList(){
  if(!db.plans.length)return '';
@@ -318,7 +315,7 @@ document.onclick=event=>{
   case 'export':{
    const link=document.createElement('a');
    link.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));
-   link.download='repbook-'+new Date().toISOString().slice(0,10)+'.json';
+   link.download='repbook-'+localDay()+'.json';
    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);return;
   }
   case 'plan':case 'past':
