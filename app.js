@@ -13,33 +13,48 @@ const paths = {
  leg:'M8 10C1 0 23 0 16 10M10 9C5 3 19 3 14 9M4 16a8 7 0 1 1 16 0q0 4-4 5H8q-4-1-4-5M8 16l2-3'
 };
 const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(name==='workout'?2.2:1.8)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
-const routines = {
- Push:['Bench Press','Overhead Press','Incline Dumbbell Press','Lateral Raise','Triceps Pushdown'],
- Pull:['Pull-up','Barbell Row','Lat Pulldown','Face Pull','Biceps Curl'],
- Leg:['Squat','Romanian Deadlift','Leg Press','Leg Curl','Calf Raise']
-};
-const timed = ['Plank','Side Plank','Wall Sit','Dead Hang','Running','Cycling'];
-const exercises = [...Object.values(routines).flat(),'Deadlift','Push-up','Dip','Lunge','Hip Thrust','Crunch','Dumbbell Row','Hammer Curl',...timed];
+const store=ExerciseStore;
+const {routines,blank}=store;
 const $ = selector => document.querySelector(selector);
 const main = $('main'), modal = $('dialog');
 const esc = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
 const date = (t,opts={month:'short',day:'numeric',year:'numeric'}) => new Date(t).toLocaleDateString('en-US',opts);
 const button = (act,title,cls='',i='') => '<button type="button" class="'+cls+'" data-action="'+act+'" data-i="'+i+'">'+title+'</button>';
-const key = PWA.storageKey('repbook:v1');
-const empty = () => ({version:1,unit:'lb',custom:[],history:[],plans:[],active:null});
+const key=PWA.storageKey('repbook:v2');
+const legacyKey=PWA.storageKey('repbook:v1');
 let db, exercise, metric='result';
 const storage=window.repbookStorage;
-try { db=JSON.parse(await storage.get(key)) || empty(); }
-catch { main.textContent='Cannot read local data. Check browser storage permissions before continuing.'; throw Error('Storage unavailable'); }
-db.plans ??= [];
+const {toast,localDay}=PWA;
+let original;
+try {
+ original=await storage.get(key);
+ if(original!==null)db=store.decode(original);
+ else {
+  original=await storage.get(legacyKey);
+  db=original===null?store.empty():store.decode(original);
+  if(original!==null){
+   await storage.set(key,JSON.stringify(db));
+   toast('Exercises upgraded. Original backup available in Settings.');
+  }
+ }
+} catch(error){
+ main.innerHTML='<h2>Unable to open your workouts</h2><p>Your saved data has been left in place. Check device storage and try again.</p>';
+ if(original!=null){
+  main.insertAdjacentHTML('beforeend',button('recover','Download original data','soft'));
+  main.querySelector('button').onclick=()=>download(original,'original');
+ }
+ console.error(error);
+ return;
+}
+original=null;
 // Snapshot before queuing so a slower adapter cannot reorder autosaves.
 let pending=Promise.resolve();
 function warnUnsaved(event){
  event.preventDefault();
  event.returnValue=true;
 }
-function save(){
- const snapshot=JSON.stringify(db);
+function save(data=db){
+ const snapshot=JSON.stringify(data);
  window.addEventListener('beforeunload',warnUnsaved);
  pending=pending.then(()=>storage.set(key,snapshot)).then(()=>true,()=>{
   alert('Changes could not be saved. Export a backup in Settings before leaving this page.');
@@ -51,9 +66,8 @@ function save(){
  });
  return thisSave;
 }
-const {toast,localDay}=PWA;
-function library(){
- return [...exercises.map(name=>({name,time:timed.includes(name)})),...db.custom].sort((a,b)=>a.name.localeCompare(b.name));
+function library(archived=false){
+ return store.catalog(db).filter(e=>e.archived===archived).sort((a,b)=>a.name.localeCompare(b.name));
 }
 function show(title,body){
  modal.innerHTML='<div class="row"><h2>'+esc(title)+'</h2><button aria-label="Close" class="icon" data-action="close">'+icon('close')+'</button></div><div class="stack">'+body+'</div>';
@@ -90,7 +104,6 @@ function home(){
  '<div class="row section"><h2>Quick start</h2>'+button('library',icon('library')+'Exercise library')+'</div><div class="grid">'+
  Object.entries(routines).map(([name,names])=>button('start','<span class="art">'+icon(name.toLowerCase())+'</span><span>'+name+' day<small>'+names.length+' exercises</small></span>'+icon('next'),'tile',name)).join('')+'</div>'+week();
 }
-const blank = () => ({weight:'',result:'',rir:'',negative:'0',positive:'0',hold:'0',rest:'',notes:''});
 const tempo=['negative','positive','hold'];
 function currentWorkout(){
  return location.hash==='#history'?db.edit?.draft:db.active;
@@ -98,9 +111,10 @@ function currentWorkout(){
 function durationMinutes(w){
  return w.end>w.start?String(Math.max(1,Math.round((w.end-w.start)/60000))):'';
 }
-function editor(e,i){
+function editor(item,i){
+ const e=store.find(db,item.exerciseId);
  return '<section class="card"><div class="row"><h3>'+esc(e.name)+'</h3><button class="icon" aria-label="Remove exercise" data-action="remove" data-i="'+i+'">'+icon('close')+'</button></div>'+
- e.sets.map((s,j)=>{
+ item.sets.map((s,j)=>{
   const field=(k,label)=>'<label>'+label+'<input type="number" min="'+(k==='result'?(e.time?'0.001':'1'):'0')+'" step="'+(k==='result'&&!e.time?'1':'any')+'" inputmode="'+(k==='result'&&!e.time?'numeric':'decimal')+'" placeholder="–" data-field="'+k+'" value="'+esc(s[k])+'" '+(k==='result'&&currentWorkout().mode!=='plan'?'required':'')+'></label>';
   return '<div data-set="'+i+':'+j+'"><div class="row"><b>Set '+(j+1)+'</b>'+button('deleteSet','Remove','',''+i+':'+j)+'</div><div class="fields">'+field('weight','Weight ('+currentWorkout().unit+')')+field('result',e.time?'Time (sec)':'Reps')+field('rir','RIR')+'</div>'+
   '<details '+(s.open?'open':'')+'><summary>Tempo, rest &amp; notes</summary><div class="fields">'+tempo.map(k=>field(k,k[0].toUpperCase()+k.slice(1)+' (s)')).join('')+'</div>'+field('rest','Rest (seconds)')+'<label>Notes<textarea data-field="notes" rows="2">'+esc(s.notes)+'</textarea></label></details></div>';
@@ -119,30 +133,33 @@ function active(w){
   w.items.map(editor).join('')+button('add',icon('plus')+'Add exercise','primary wide')+
   button('discard',editing?'Cancel edits':plan?'Cancel plan changes':'Discard workout','wide')+'</div>';
 }
-function summary(e,unit){
- return '<h3>'+esc(e.name)+'</h3>'+e.sets.map((s,i)=>'<div class="note"><b>'+(i+1)+'. '+(s.weight?s.weight+' '+unit+' × ':'')+(s.result?s.result+(e.time?' sec':' reps'):'Open target')+'</b><p>'+[s.rir&&s.rir+' RIR',...tempo.map(k=>+s[k]>0?s[k]+'s '+k:''),s.rest&&s.rest+'s rest'].filter(Boolean).join(' · ')+'</p>'+esc(s.notes)+'</div>').join('');
+function summary(item,unit){
+ const e=store.find(db,item.exerciseId);
+ return '<h3>'+esc(e.name)+'</h3>'+item.sets.map((s,i)=>'<div class="note"><b>'+(i+1)+'. '+(s.weight?s.weight+' '+unit+' × ':'')+(s.result?s.result+(e.time?' sec':' reps'):'Open target')+'</b><p>'+[s.rir&&s.rir+' RIR',...tempo.map(k=>+s[k]>0?s[k]+'s '+k:''),s.rest&&s.rest+'s rest'].filter(Boolean).join(' · ')+'</p>'+esc(s.notes)+'</div>').join('');
 }
 function historyPage(){
  if(db.edit)return active(db.edit.draft);
  return '<h1>History</h1><div class="stack">'+(db.history.map((w,i)=>'<section class="card"><small>'+date(w.start)+(w.end>w.start?' · '+durationMinutes(w)+' min':'')+'</small><h2>'+esc(w.name)+'</h2><details><summary>'+w.items.length+' exercises · '+w.items.reduce((n,e)=>n+e.sets.length,0)+' sets</summary>'+w.items.map(e=>summary(e,w.unit)).join('')+'<div class="row">'+button('edit','Edit workout','soft',i)+button('delete','Delete workout','danger',i)+'</div>'+'</details></section>').join('')||'<p>Finished workouts will appear here.</p>')+'</div>';
 }
 function progress(){
- const names=[...new Set(db.history.flatMap(w=>w.items.map(e=>e.name)))].sort();
- if(!names.includes(exercise)) exercise=names[0];
+ const recorded=new Set(db.history.flatMap(w=>w.items.map(e=>e.exerciseId)));
+ const options=store.catalog(db).filter(e=>recorded.has(e.id)).sort((a,b)=>a.name.localeCompare(b.name));
+ if(!recorded.has(exercise))exercise=options[0]?.id;
  if(!exercise) return '<h1>Progress</h1><p class="stack">Finish a workout to see your exercise history and personal bests.</p>';
  const sessions=db.history.map(w=>{
-  const entries=w.items.filter(e=>e.name===exercise);
+  const entries=w.items.filter(e=>e.exerciseId===exercise);
   if(!entries.length) return null;
   const sets=entries.flatMap(e=>e.sets);
   const factor=w.unit===db.unit?1:w.unit==='lb'?0.45359237:1/0.45359237;
   const value=Math.max(...sets.map(s=>metric==='result'?+s.result:s.weight*factor));
   return {w,entry:{...entries[0],sets},value:+value.toFixed(3)};
  }).filter(Boolean);
- const unit=metric==='weight'?db.unit:sessions[0].entry.time?'sec':'reps';
+ const timed=store.find(db,exercise).time;
+ const unit=metric==='weight'?db.unit:timed?'sec':'reps';
  const best=Math.max(...sessions.map(s=>s.value));
  const points=sessions.slice().reverse().map(({value},i)=>[sessions.length===1?250:16+468*i/(sessions.length-1),144-125*value/(best||1)]);
- return '<h1>Progress</h1><div class="stack"><label>Exercise<select id="exercise">'+names.map(n=>'<option '+(n===exercise?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label>'+
- '<section class="card"><select aria-label="Metric" id="metric"><option value="result">Best '+(sessions[0].entry.time?'time':'reps')+' per workout</option><option value="weight" '+(metric==='weight'?'selected':'')+'>Heaviest weight per workout</option></select><h2>Personal best · '+best+' '+unit+'</h2>'+
+ return '<h1>Progress</h1><div class="stack"><label>Exercise<select id="exercise">'+options.map(e=>'<option value="'+e.id+'" '+(e.id===exercise?'selected':'')+'>'+esc(e.name)+'</option>').join('')+'</select></label>'+
+ '<section class="card"><select aria-label="Metric" id="metric"><option value="result">Best '+(timed?'time':'reps')+' per workout</option><option value="weight" '+(metric==='weight'?'selected':'')+'>Heaviest weight per workout</option></select><h2>Personal best · '+best+' '+unit+'</h2>'+
  '<svg class="chart" viewBox="0 0 500 160" role="img" aria-label="Best '+unit+' by workout, oldest first"><path stroke="#414846" d="M0 19H500M0 82H500M0 144H500"/><polyline stroke="#a2c9be" stroke-width="4" fill="none" points="'+points.join(' ')+'"/>'+points.map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="5" fill="#a2c9be"/>').join('')+'</svg><div class="row"><small>'+date(sessions.at(-1).w.start)+'</small><small>'+date(sessions[0].w.start)+'</small></div></section>'+
  sessions.map(({w,entry,value})=>'<details class="card"><summary>'+date(w.start)+' · '+value+' '+unit+' · '+esc(w.name)+'</summary>'+summary(entry,w.unit)+'</details>').join('')+'</div>';
 }
@@ -151,125 +168,157 @@ function render(){
  const page=PWA.navigation(tabs,icon);
  main.innerHTML=page==='history'?historyPage():page==='progress'?progress():db.active?active(db.active):home();
 }
-function picker(add,query=''){
- const all=library();
- show(add?'Add exercise':'Exercise library','<input type="search" placeholder="Search exercises" aria-label="Search exercises"><div class="list"></div>'+button(add?'createAdd':'create',icon('plus')+'New exercise','primary wide'));
+function picker(add,query='',archived=false){
+ const all=library(archived);
+ const archivedCount=db.custom.filter(e=>e.archived).length;
+ const toggle=archivedCount?button('toggleArchive',archived?'Back to active exercises':'Archived ('+archivedCount+')','soft wide'):'';
+ show(archived?'Archived exercises':add?'Add exercise':'Exercise library',
+  '<input type="search" placeholder="Search exercises" aria-label="Search exercises"><div class="list"></div>'+
+  (archived?'':button(add?'createAdd':'create',icon('plus')+'New exercise','primary wide'))+toggle);
  const search=modal.querySelector('input');
  search.value=query;
+ if(toggle)modal.querySelector('[data-action=toggleArchive]').onclick=()=>picker(add,'',!archived);
  function refresh(){
-  const term=search.value.trim().toLowerCase();
-  $('.list').innerHTML=all.map((e,i)=>{
-   if(!e.name.toLowerCase().includes(term))return '';
+  const term=store.normalize(search.value);
+  $('.list').innerHTML=all.map(e=>{
+   if(!store.normalize(e.name).includes(term))return '';
    const custom=db.custom.includes(e);
-   const row=button(add?'pick':custom?'editExercise':'info',
-    '<span>'+esc(e.name)+(custom?'<small class="custom-label">Custom</small>':'')+'</span>'+
-    '<small>'+(e.time?'Time':'Reps')+'</small>'+(custom&&!add?'<span class="edit-label">Edit</span>':''),'item',i);
-   if(!add||!custom)return row;
-   return '<div class="row">'+row+button('editFromPicker','Edit','soft',i)+'</div>';
+   const action=archived?(add?'editFromPicker':'editExercise'):add?'pick':custom?'editExercise':'info';
+   const row=button(action,
+    '<span>'+esc(e.name)+(custom?'<small class="custom-label">'+(archived?'Archived':'Custom')+'</small>':'')+'</span>'+
+    '<small>'+(e.time?'Time':'Reps')+'</small>'+(custom&&(!add||archived)?'<span class="edit-label">Edit</span>':''),'item',e.id);
+   if(!add||!custom||archived)return row;
+   return '<div class="row">'+row+button('editFromPicker','Edit','soft',e.id)+'</div>';
   }).join('')||'<p>No exercises found.</p>';
  }
  search.oninput=refresh;
  refresh();
 }
-function exerciseForm(add,entry=null){
- if(entry&&!db.custom.includes(entry))return;
- const query=modal.querySelector('input').value;
- // The library and progress charts use the exercise name as their shared key.
- const items=[...db.history,...db.plans,db.active,db.edit?.draft].flatMap(w=>w?.items??[]);
- const linked=entry?items.filter(item=>item.name===entry.name):[];
- const locked=linked.some(item=>item.sets.some(set=>set.result!==''));
- show(entry?'Edit exercise':'New exercise',
-  '<form><label>Name<input required maxlength="80" value="'+esc(entry?.name??query)+'"></label>'+
-  '<label>Track by<select '+(locked?'disabled':'')+'><option>Reps</option><option '+(entry?.time?'selected':'')+'>Time (seconds)</option></select></label>'+
-  (linked.length?'<p>Renaming updates this exercise in all workouts and plans.</p>':'')+
-  (locked?'<p>Tracking is locked because this exercise already has reps or time entered.</p>':'')+
-  '<button class="primary wide">'+(entry?'Save changes':add?'Create and add':'Create exercise')+'</button></form>'+
-  (entry?button('deleteExercise','Delete exercise','danger wide'):'')+
-  button('backToPicker','Cancel','wide'));
+
+// Apply library changes to a separate snapshot until its single write succeeds.
+async function commitLibrary(change,done){
+ const next=JSON.parse(JSON.stringify(db));
+ let result;
+ try {
+  result=change(next);
+  if(result===false)return;
+  store.validate(next);
+ }catch(error){alert(error.message);return;}
+ modal.inert=true;
+ try {
+  if(!await save(next))return;
+  db=next;
+  render();
+  done(result);
+ } finally {modal.inert=false;}
+}
+function usageText(stats){
+ return [[stats.history,'workout'],[stats.plans,'plan'],[stats.drafts,'draft'],[stats.sets,'set']]
+  .filter(([count])=>count).map(([count,label])=>count+' '+label+(count===1?'':'s')).join(' · ');
+}
+function transferForm(add,source,query){
+ const targets=library().filter(e=>e.id!==source.id&&e.time===source.time);
+ const counts=usageText(store.usage(db,source.id));
+ show('Transfer data',
+  '<p>From <b>'+esc(source.name)+'</b></p><p>'+counts+'</p>'+
+  '<form><label>Transfer to<select required><option value="">Choose an exercise</option><option value="new">Create a new exercise…</option>'+
+  targets.map(e=>'<option value="'+e.id+'">'+esc(e.name)+'</option>').join('')+
+  '</select></label><label style="display:none">New exercise name<input maxlength="80" disabled required></label>'+
+  '<p>Only active exercises with the same tracking type are shown. Sets in the same workout will be combined. The original exercise will remain in the library.</p>'+
+  '<button class="primary wide">Transfer data</button></form>'+button('cancelTransfer','Cancel','wide'));
  const form=modal.querySelector('form');
- modal.querySelector('[data-action=backToPicker]').onclick=()=>picker(add,query);
- if(entry)modal.querySelector('[data-action=deleteExercise]').onclick=()=>{
-  if(!confirm('Delete “'+entry.name+'” from the library? Existing workouts, progress and plans will be kept.'))return;
-  db.custom.splice(db.custom.indexOf(entry),1);
-  save();
-  picker(add);
+ const select=form.querySelector('select'),input=form.querySelector('input');
+ select.onchange=()=>{
+  input.disabled=select.value!=='new';
+  input.parentElement.style.display=input.disabled?'none':'block';
  };
+ modal.querySelector('[data-action=cancelTransfer]').onclick=()=>exerciseForm(add,source,query);
  form.onsubmit=event=>{
   event.preventDefault();
-  const name=form.querySelector('input').value.trim();
-  const time=locked?entry.time:!!form.querySelector('select').selectedIndex;
-  const matches=e=>e.name.toLowerCase()===name.toLowerCase();
-  if(!name||library().some(e=>e!==entry&&matches(e)))return alert('Enter a unique exercise name.');
-  const retained=items.filter(e=>e.name!==entry?.name&&matches(e));
-  if(retained.length){
-   if(entry||retained.some(e=>e.name!==name||e.time!==time)){
-    return alert('That name is used by a saved workout or plan. Choose a different name or recreate the original exercise with its exact name and tracking type.');
-   }
-   if(!confirm('Restore “'+name+'” to the library and reconnect its existing workouts and plans?'))return;
-  }
-  if(entry){
-   if(exercise===entry.name)exercise=name;
-   for(const item of [entry,...linked])Object.assign(item,{name,time});
-   save();
-   render();
-   picker(add);
+  commitLibrary(next=>{
+   const target=select.value==='new'
+    ?store.writeExercise(next,{name:input.value,time:source.time})
+    :store.find(next,select.value);
+   if(!confirm('Transfer all data from “'+source.name+'” to “'+target.name+'”?\n'+counts+'\nThis cannot be undone.'))return false;
+   store.transfer(next,source.id,target.id);
+   return target;
+  },target=>{
+   if(exercise===source.id)exercise=target.id;
+   exerciseForm(add,store.find(db,source.id),query);
+   modal.querySelector('form').insertAdjacentHTML('beforebegin','<p>Transferred to <b>'+esc(target.name)+'</b>. You can now delete the original exercise.</p>');
+  });
+ };
+}
+function exerciseForm(add,entry=null,query=modal.querySelector('input').value){
+ if(entry&&!db.custom.includes(entry))return;
+ const stats=entry&&store.usage(db,entry.id);
+ const archived=entry?.archived??false;
+ show(entry?'Edit exercise':'New exercise',
+  '<form><label>Name<input required maxlength="80" value="'+esc(entry?.name??query)+'"></label>'+
+  '<label>Track by<select '+(stats?.locked?'disabled':'')+'><option>Reps</option><option '+(entry?.time?'selected':'')+'>Time (seconds)</option></select></label>'+
+  (stats?.locked?'<p>Tracking is locked because reps or time have been entered.</p>':'')+
+  '<button class="primary wide">'+(entry?'Save changes':add?'Create and add':'Create exercise')+'</button></form>'+
+  (entry?button('archiveExercise',archived?'Restore exercise':'Archive exercise','soft wide')+
+   (stats.used?'<p>'+usageText(stats)+'<br>Transfer these records before deleting this exercise.</p>'+button('transferExercise','Transfer data','soft wide'):button('deleteExercise','Delete exercise','danger wide')):'')+
+  button('backToPicker','Cancel','wide'));
+ const form=modal.querySelector('form');
+ modal.querySelector('[data-action=backToPicker]').onclick=()=>picker(add,query,archived);
+ if(entry){
+  modal.querySelector('[data-action=archiveExercise]').onclick=()=>commitLibrary(next=>{
+   store.find(next,entry.id).archived=!archived;
+  },()=>picker(add));
+  if(stats.used){
+   modal.querySelector('[data-action=transferExercise]').onclick=()=>transferForm(add,entry,query);
   }else{
-   const created={name,time};
-   db.custom.push(created);
-   if(add)appendExercise(created);
-   else {save();picker(false);}
+   modal.querySelector('[data-action=deleteExercise]').onclick=()=>{
+    if(confirm('Permanently delete “'+entry.name+'”?'))commitLibrary(next=>store.remove(next,entry.id),()=>picker(add));
+   };
   }
+ }
+ form.onsubmit=event=>{
+  event.preventDefault();
+  const name=form.querySelector('input').value;
+  const time=stats?.locked?entry.time:!!form.querySelector('select').selectedIndex;
+  commitLibrary(next=>store.writeExercise(next,{id:entry?.id,name,time}),created=>{
+   if(!entry&&add)appendExercise(created);
+   else picker(add,'',archived);
+  });
  };
 }
 function appendExercise(entry){
- currentWorkout().items.push({...entry,sets:[blank()]});
+ currentWorkout().items.push({exerciseId:entry.id,sets:[blank()]});
  modal.close();
  save();render();
  $('main section:last-of-type').scrollIntoView({block:'center'});
 }
+function download(raw,label){
+ const link=document.createElement('a');
+ link.href=URL.createObjectURL(new Blob([raw],{type:'application/json'}));
+ link.download=label+'-'+localDay()+'.json';
+ link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+}
 function settings(){
  show('Settings','<label>Weight unit for new workouts and charts<select id="unit"><option>lb</option><option>kg</option></select></label><p>Existing workouts keep their original units. Data stays in this browser. Export a backup before clearing storage or switching devices.</p>'+button('export','Export backup','soft wide')+'<label>Restore from backup<input id="restore" type="file" accept=".json,application/json"></label>');
+ const exportButton=modal.querySelector('[data-action=export]');
+ storage.get(legacyKey).then(raw=>{
+  if(raw===null||!exportButton.isConnected)return;
+  exportButton.insertAdjacentHTML('afterend',button('legacy','Download pre-migration backup','soft wide'));
+  exportButton.nextElementSibling.onclick=()=>download(raw,'original');
+ });
  $('#unit').value=db.unit;
  $('#unit').onchange=e=>{db.unit=e.target.value;save();render();};
  $('#restore').onchange=async e=>{
   const file=e.target.files[0];
   if(!file)return;
   try {
-   const data=JSON.parse(await file.text());
-   validate(data);
+   const data=store.decode(await file.text());
    if(confirm('Replace all local workouts and exercises with this backup?')){
     const old=db; db=data;
     if(!await save()){db=old;return;}
     modal.close();render();toast('Backup restored');
    }
-  }catch{alert('Invalid Repbook backup.');}
+  }catch{alert('Invalid backup. Check exercise names, IDs and workout references. No changes were made.');}
  };
-}
-function validate(data){
- const check=ok=>{if(!ok) throw Error('Invalid backup');};
- const unit=u=>['lb','kg'].includes(u);
- const entry=e=>typeof e.name==='string'&&typeof e.time==='boolean';
- check(data.version===1&&unit(data.unit)&&Array.isArray(data.custom)&&data.custom.every(entry)&&Array.isArray(data.history));
- data.plans ??= [];
- check(Array.isArray(data.plans));
- if(data.active?.source!==undefined)check(Number.isInteger(data.active.source)&&!!data.plans[data.active.source]);
- if(data.edit){
-  check(Number.isInteger(data.edit.index)&&!!data.history[data.edit.index]);
-  check(data.edit.draft.mode==='past'&&data.edit.draft.unit===data.history[data.edit.index].unit);
- }
- for(const w of [...data.history,...data.plans,...(data.edit?[data.edit.draft]:[]),...(data.active===null?[]:[data.active])]){
-  check(unit(w.unit)&&typeof w.name==='string'&&Number.isFinite(w.start)&&Array.isArray(w.items));
-  const finished=w!==data.edit?.draft&&w!==data.active&&!data.plans.includes(w);
-  if(data.plans.includes(w))check(typeof w.day==='string'&&/^\d{4}-\d\d-\d\d$/.test(w.day)&&Number.isFinite(Date.parse(w.day))&&w.items.length);
-  if(finished)check(Number.isFinite(w.end)&&w.items.length);
-  for(const e of w.items){
-   check(entry(e)&&Array.isArray(e.sets)&&e.sets.length);
-   for(const s of e.sets){
-    for(const k of Object.keys(blank()))check(typeof s[k]==='string'&&(k==='notes'||s[k]===''||(/^\d*\.?\d+(e[+-]?\d+)?$/i.test(s[k])&&Number.isFinite(+s[k]))));
-    if(finished)check(+s.result>0);
-   }
-  }
- }
 }
 async function saveHistoryEdit(w){
  const original=db.history[db.edit.index];
@@ -354,18 +403,13 @@ document.onclick=event=>{
   case 'library':return picker(false);
   case 'add':return picker(true);
   case 'create':case 'createAdd':return exerciseForm(action==='createAdd');
-  case 'editExercise':case 'editFromPicker':return exerciseForm(action==='editFromPicker',library()[i]);
-  case 'pick':return appendExercise(library()[i]);
+  case 'editExercise':case 'editFromPicker':return exerciseForm(action==='editFromPicker',store.find(db,i));
+  case 'pick':return appendExercise(store.find(db,i));
   case 'info':{
-   const e=library()[i];
+   const e=store.find(db,i);
    return show(e.name,'<p>Tracked by '+(e.time?'time in seconds':'reps')+' and optional weight.</p>'+button('library','Back to library','soft wide'));
   }
-  case 'export':{
-   const link=document.createElement('a');
-   link.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));
-   link.download='repbook-'+localDay()+'.json';
-   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);return;
-  }
+  case 'export':return download(JSON.stringify(db),'repbook');
   case 'plan':case 'past':
    db.active={name:'Workout',mode:action,day:localDay(),unit:db.unit,start:Date.now(),items:[]};
    break;
@@ -382,7 +426,7 @@ document.onclick=event=>{
    if(confirm('Delete this planned workout?'))db.plans.splice(i,1);
    break;
   case 'start':
-   db.active={name:i?i+' day':'Workout',unit:db.unit,start:Date.now(),items:(routines[i]||[]).map(name=>({name,time:false,sets:[blank()]}))};
+   db.active={name:i?i+' day':'Workout',unit:db.unit,start:Date.now(),items:(routines[i]||[]).map(number=>({exerciseId:'builtin-'+number,sets:[blank()]}))};
    break;
   case 'addSet':{
    const sets=w.items[i].sets;

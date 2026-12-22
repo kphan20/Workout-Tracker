@@ -11,6 +11,6 @@ runs:
       shell: bash
       run: |
         node framework/kit.mjs check
-        node --test tests/framework-update.test.mjs
+        node --test tests/framework-update.test.mjs tests/exercises.test.cjs
         npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright@1.56.1
         NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tests/smoke.cjs

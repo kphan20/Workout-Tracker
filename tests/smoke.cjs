@@ -27,10 +27,55 @@ const server=require('node:http').createServer((req,res)=>{
  res.end(file==='pwa-release.js'&&version?data.toString().replace(/"version": "[a-f0-9]+"/, '"version": "test-update"'):data);
 }).listen(0,'127.0.0.1');
 const {chromium}=require('playwright'),assert=require('node:assert/strict');
+async function testMigration(browser,url){
+ const {blank}=require('../exercise-store.js');
+ const original=JSON.stringify({version:1,unit:'kg',active:null,custom:[{name:'Cable Row',time:false}],
+  history:[{name:'Existing session',unit:'kg',start:100,end:200,items:[
+   {name:'Cable Row',time:false,sets:[{...blank(),result:'8',notes:'Keep me'}]},
+   {name:'Deleted hold',time:true,sets:[{...blank(),result:'21'}]}
+  ]}]});
+ const context=await browser.newContext();
+ const page=await context.newPage();
+ await page.addInitScript(raw=>{
+  if(!localStorage.getItem('repbook:v1:/'))localStorage.setItem('repbook:v1:/',raw);
+  const set=Storage.prototype.setItem;
+  Storage.prototype.setItem=function(key,value){
+   if(key==='repbook:v2:/' && !sessionStorage.allowWrite)throw new Error('Simulated quota error');
+   return set.call(this,key,value);
+  };
+ },original);
+ await page.goto(url);
+ await page.locator('[data-action=recover]').waitFor();
+ assert.equal(await page.evaluate(()=>localStorage.getItem('repbook:v1:/')),original);
+ assert.equal(await page.evaluate(()=>localStorage.getItem('repbook:v2:/')),null);
+ await page.evaluate(()=>sessionStorage.allowWrite='yes');
+ await page.reload();
+ await page.locator('[data-action=library]').waitFor();
+ const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('repbook:v2:/')));
+ const data=await saved();
+ assert.equal(data.history[0].items[0].sets[0].notes,'Keep me');
+ assert.equal(data.custom[1].archived,true);
+ await page.reload();
+ await page.click('[data-action=settings]');
+ const backup=page.waitForEvent('download');
+ await page.click('[data-action=legacy]');
+ assert.equal(require('fs').readFileSync(await (await backup).path(),'utf8'),original);
+ const rejected=page.waitForEvent('dialog');
+ const bad={...data,custom:[...data.custom,data.custom[0]]};
+ const upload=page.setInputFiles('#restore',{name:'bad.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(bad))});
+ const warning=await rejected;
+ assert.equal(warning.type(),'alert');
+ await warning.accept();await upload;
+ assert.deepEqual(await saved(),data);
+ assert.equal(await page.evaluate(()=>localStorage.getItem('repbook:v1:/')),original);
+ await context.close();
+ console.log('Migration, failed storage, pre-migration backup and rejected restore passed');
+}
 (async()=>{
  const browser=await chromium.launch({channel:'chrome'});
  try{
  const url='http://127.0.0.1:'+server.address().port+'/';
+ await testMigration(browser,url);
  const evening=await browser.newContext({timezoneId:'America/New_York'});
  const local=await evening.newPage();
  await local.clock.setFixedTime(new Date('2027-01-01T02:00:00Z'));
@@ -101,7 +146,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
  await act('finish');await click('summary');await p.getByText('60 sec',{exact:false}).first().waitFor();
  await click('a[href="#progress"]');await p.getByText(/Personal best · 12/).waitFor();
  await p.selectOption('#metric','weight');await p.getByText(/Personal best · 55.5/).waitFor();
- await p.selectOption('#exercise','Test timed');await p.selectOption('#metric','result');await p.getByText(/Personal best · 60/).waitFor();
+ await p.selectOption('#exercise',{label:'Test timed'});await p.selectOption('#metric','result');await p.getByText(/Personal best · 60/).waitFor();
  await act('settings');const download=p.waitForEvent('download');await act('export');const file=await (await download).path();
  await act('close');await click('a[href="#history"]');await click('summary');await act('delete');await act('settings');await p.setInputFiles('#restore',file);await click('summary');
  await p.locator('#toast:empty').waitFor({state:'attached'});
@@ -115,7 +160,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
  await p.fill('#name','Updated session');await p.fill('#day','2019-01-05');await p.fill('#duration','55');
  await fill('result','72');await p.reload();
  assert.equal(await p.inputValue('#name'),'Updated session');
- await click('a[href="#progress"]');await p.selectOption('#exercise','Test timed');await p.getByText(/Personal best · 60/).waitFor();
+ await click('a[href="#progress"]');await p.selectOption('#exercise',{label:'Test timed'});await p.getByText(/Personal best · 60/).waitFor();
  await click('a[href="#history"]');await act('finish');
  assert.equal(await p.locator('main h2').last().innerText(),'Updated session');
  await p.getByText('Jan 5, 2019 · 55 min').waitFor();
@@ -157,24 +202,38 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
  await p.fill('form input','Corrected hold');await submit();await act('close');
  assert.equal(await p.textContent('main h3'),'Corrected hold');
  await p.reload();
- const snapshot=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('repbook:v1:/')));
+ const snapshot=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('repbook:v2:/')));
  const renamed=await snapshot();
+ const corrected=renamed.custom.find(e=>e.name==='Corrected hold');
+ assert.equal(renamed.version,2);
  for(const workout of [renamed.history.at(-1),renamed.edit.draft,renamed.active,renamed.plans[0]]){
-  assert.equal(workout.items.at(-1).name,'Corrected hold');
+  assert.equal(workout.items.at(-1).exerciseId,corrected.id);
  }
- await act('discard');await act('library');await search('Corrected hold');await act('editExercise');
- await act('deleteExercise');await p.reload();
- await act('library');await search('Corrected hold');
+ await act('add');await search('Corrected hold');await act('editFromPicker');
+ assert.equal(await p.locator('[data-action=deleteExercise]').count(),0);
+ await act('archiveExercise');await search('Corrected hold');
  assert.equal(await p.locator('.list .item').count(),0);
- await act('close');await click('a[href="#progress"]');
- await p.selectOption('#exercise','Corrected hold');
- await p.getByText(/Personal best · 72 sec/).waitFor();
- await click('a[href="#workout"]');await act('library');await search('Corrected hold');
- await act('create');await submit();
+ await act('createAdd');await p.fill('form input','  CORRECTED   hold ');await submit();
  assert(await p.locator('dialog form').isVisible());
- await p.selectOption('form select',{index:1});await submit();
- assert.equal((await snapshot()).custom[0].name,'Corrected hold');
- console.log('Custom exercise editing, history, plan, draft, deletion and recovery checks passed');
+ await act('backToPicker');await act('toggleArchive');await act('editFromPicker');
+ await act('archiveExercise');await search('Corrected hold');await act('editFromPicker');
+ await act('transferExercise');
+ assert.equal(await p.locator('dialog option[value="builtin-001"]').count(),0);
+ await p.selectOption('dialog select','new');await p.fill('dialog form input','Fresh hold');await submit();
+ await act('deleteExercise');await search('Fresh hold');await act('editFromPicker');
+ assert.equal(await p.locator('[data-action=deleteExercise]').count(),0);
+ await act('transferExercise');
+ await p.selectOption('dialog select',{label:'Plank'});await submit();
+ await act('deleteExercise');await act('close');
+ await p.reload();
+ const transferred=await snapshot();
+ assert.equal(transferred.custom.length,0);
+ for(const workout of [transferred.history.at(-1),transferred.edit.draft,transferred.active,transferred.plans[0]]){
+  assert.equal(workout.items.at(-1).exerciseId,'builtin-024');
+ }
+ await click('a[href="#progress"]');await p.selectOption('#exercise',{label:'Plank'});
+ await p.getByText(/Personal best · 72 sec/).waitFor();
+ console.log('Custom exercise rename, archive, transfer and deletion checks passed');
  await context.close();
  custom=true;
  const other=await browser.newContext();
@@ -189,12 +248,12 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
  await q.fill('#name','Final write');
  await q.evaluate(async()=>{
   const deadline=Date.now()+5000;
-  while(JSON.parse(await repbookStorage.get('repbook:v1:/'))?.active?.name!=='Final write'){
+  while(JSON.parse(await repbookStorage.get('repbook:v2:/'))?.active?.name!=='Final write'){
    if(Date.now()>deadline)throw Error('Queued writes did not complete');
    await new Promise(resolve=>setTimeout(resolve,20));
   }
  });
- assert.equal(await q.evaluate(()=>localStorage.getItem('repbook:v1:/')),null);
+ assert.equal(await q.evaluate(()=>localStorage.getItem('repbook:v2:/')),null);
  await other.setOffline(true);
  await q.reload();
  assert.equal(await q.inputValue('#name'),'Final write');

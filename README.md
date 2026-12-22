@@ -78,17 +78,26 @@ Open the published HTTPS URL in Safari and choose Share → Add to Home Screen. 
 
 The app saves each edit in browser localStorage, scoped by site and path. No workout data is sent to a server. Clearing site data, device storage eviction or changing the site URL can make records unavailable. Other scripts on the same origin can access localStorage. Export JSON backups regularly from Settings and keep them private. Restoring replaces the entire local dataset, including the current workout.
 
-Edit routines, timed and exercises near the top of app.js to change the defaults. Exercise names link history across workouts. Time, rest and tempo are in seconds. RIR means reps in reserve. Each chart point represents the highest value for the selected metric in one workout. Weight charts convert to the current unit.
+Built-in exercises and routine membership are defined in exercise-store.js. Keep their IDs stable across releases, including when renaming or reordering exercises. Time, rest and tempo are in seconds. RIR means reps in reserve. Each chart point represents the highest value for the selected metric in one workout. Weight charts convert to the current unit.
 
 ## Custom exercises
 
-In **Exercise library**, select a custom exercise to rename or delete it. During a workout, choose **Add exercise** and tap **Edit** beside its name. Renaming updates workouts, plans, drafts and progress together. You can change between reps and time while all linked results are blank. Built-in exercises are read-only.
+In **Exercise library**, tap a custom exercise. During a workout, choose **Add exercise** and tap **Edit** beside its name. Built-in exercises are read-only.
 
-Deleting removes the library entry and keeps existing workouts and plans. To reconnect them, recreate the exercise with the exact name and tracking type and confirm the prompt.
+- **Save changes** corrects a name everywhere. Custom exercises use permanent UUIDs. All names, including built-ins and archived exercises, must be unique after trimming, collapsing whitespace and ignoring case. UUID collisions are rejected. Tracking type can change only while all results are blank.
+- **Archive exercise** hides it from the active library. Existing plans, workouts and progress remain intact. Choose **Archived** in the library and select the exercise to restore it.
+- **Transfer data** moves every reference to another active exercise of the same tracking type, or to a new exercise. Review the counts before confirming. They include draft copies as well as saved sessions. When the two exercises occur in one session their sets are combined in the original order. Export a backup first if you might need to undo this.
+- **Delete exercise** appears only for custom exercises with no references in history, plans, active sessions or history edits. Transferring keeps the source entry until you decide to delete it. Deletion releases its name.
+
+## Database upgrade
+
+On first launch with version 1 data, Repbook builds and validates a separate version 2 database on that device. It maps exact legacy names and tracking types to stable IDs, recovers previously deleted exercises as archived entries, and adds numbered suffixes to distinguish names that would now collide. It does not merge these histories automatically. Check the library after upgrading.
+
+The original remains available in **Settings → Download pre-migration backup**. If storage is full or migration fails, the app stops before accepting edits and offers the original data for download. Both copies are local, so export a file before clearing browser storage. Version 1 backup files can still be restored. Version 2 imports reject duplicate IDs, duplicate normalized names and missing exercise references before replacement.
 
 ## Browser checks
 
-With Playwright available to Node and Chrome installed, run `node tests/smoke.cjs` from the project root. The test starts its own loopback server, uses a disposable browser context and simulates a new worker version.
+Run `node --test tests/exercises.test.cjs` for migration, identity, validation and transfer tests. With Playwright available to Node and Chrome installed, run `node tests/smoke.cjs` from the project root. The test starts its own loopback server, uses a disposable browser context and simulates a new worker version.
 
 ## Past and planned workouts
 

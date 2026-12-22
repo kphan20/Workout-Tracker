@@ -1,0 +1,170 @@
+'use strict';
+
+const ExerciseStore = (() => {
+  // These IDs are permanent. Changing the order or label must not change an ID.
+  const builtins = [
+    ['001','Bench Press'], ['002','Overhead Press'], ['003','Incline Dumbbell Press'],
+    ['004','Lateral Raise'], ['005','Triceps Pushdown'], ['006','Pull-up'],
+    ['007','Barbell Row'], ['008','Lat Pulldown'], ['009','Face Pull'], ['010','Biceps Curl'],
+    ['011','Squat'], ['012','Romanian Deadlift'], ['013','Leg Press'], ['014','Leg Curl'],
+    ['015','Calf Raise'], ['016','Deadlift'], ['017','Push-up'], ['018','Dip'],
+    ['019','Lunge'], ['020','Hip Thrust'], ['021','Crunch'], ['022','Dumbbell Row'],
+    ['023','Hammer Curl'], ['024','Plank',true], ['025','Side Plank',true],
+    ['026','Wall Sit',true], ['027','Dead Hang',true], ['028','Running',true], ['029','Cycling',true]
+  ].map(([number,name,time=false]) => Object.freeze({id:'builtin-'+number,name,time,archived:false}));
+  const routines = {
+    Push:['001','002','003','004','005'],
+    Pull:['006','007','008','009','010'],
+    Leg:['011','012','013','014','015']
+  };
+  const blank = () => ({weight:'',result:'',rir:'',negative:'0',positive:'0',hold:'0',rest:'',notes:''});
+  const empty = () => ({version:2,unit:'lb',custom:[],history:[],plans:[],active:null});
+  const clean = name => name.trim().replace(/\s+/g,' ');
+  const normalize = name => clean(name).toLowerCase();
+  const catalog = data => [...builtins,...data.custom];
+  const find = (data,id) => builtins.find(e=>e.id===id) || data.custom.find(e=>e.id===id);
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const workouts = data => [...data.history,...data.plans,data.active,data.edit?.draft].filter(Boolean);
+
+  function check(ok,message='Invalid workout data.'){
+    if(!ok) throw new Error(message);
+  }
+  function usage(data,id){
+    const matches = w => w?.items.some(item=>item.exerciseId===id);
+    const items = workouts(data).flatMap(w=>w.items.filter(item=>item.exerciseId===id));
+    return {
+      used:items.length>0,
+      locked:items.some(item=>item.sets.some(s=>s.result!=='')),
+      history:data.history.filter(matches).length,
+      plans:data.plans.filter(matches).length,
+      drafts:[data.active,data.edit?.draft].filter(matches).length,
+      sets:items.reduce((sum,item)=>sum+item.sets.length,0)
+    };
+  }
+  function custom(data,id){
+    const entry=data.custom.find(e=>e.id===id);
+    check(entry,'Choose a custom exercise.');
+    return entry;
+  }
+  function writeExercise(data,{id,name,time}){
+    name=clean(name);
+    check(name && name.length<=80,'Enter a name of 1 to 80 characters.');
+    check(typeof time==='boolean');
+    const duplicate=catalog(data).find(e=>e.id!==id && normalize(e.name)===normalize(name));
+    check(!duplicate,duplicate?.archived?'That name is archived. Restore it from the exercise library.':'That exercise name is already in use.');
+    if(id!==undefined){
+      const entry=custom(data,id);
+      check(entry.time===time || !usage(data,id).locked,'Recorded results require the original tracking type.');
+      return Object.assign(entry,{name,time});
+    }
+    const newId=crypto.randomUUID();
+    check(uuid.test(newId) && !find(data,newId),'Exercise ID collision. Please try again.');
+    const entry={id:newId,name,time,archived:false};
+    data.custom.push(entry);
+    return entry;
+  }
+  function remove(data,id){
+    const entry=custom(data,id);
+    check(!usage(data,id).used,'Archive this exercise or transfer its data before deleting it.');
+    data.custom.splice(data.custom.indexOf(entry),1);
+  }
+  function transfer(data,from,to){
+    const source=custom(data,from);
+    const target=find(data,to);
+    check(target && !target.archived && target.time===source.time && from!==to,'Choose another active exercise with the same tracking type.');
+    check(usage(data,from).used,'There are no records to transfer.');
+    for(const w of workouts(data)){
+      if(!w.items.some(e=>e.exerciseId===from)) continue;
+      // Coalesce only these two exercises, in the order their sets occurred.
+      let first;
+      w.items=w.items.filter(item=>{
+        if(item.exerciseId!==from && item.exerciseId!==to) return true;
+        if(!first){
+          first=item;
+          first.exerciseId=to;
+          return true;
+        }
+        first.sets=first.sets.concat(item.sets);
+        return false;
+      });
+    }
+  }
+
+  function validate(data){
+    const units = u => ['lb','kg'].includes(u);
+    check(data.version===2 && units(data.unit) && Array.isArray(data.custom) &&
+      Array.isArray(data.history) && Array.isArray(data.plans));
+    const ids=new Set(), names=new Set();
+    for(const e of catalog(data)){
+      check(typeof e.name==='string' && clean(e.name) && e.name.length<=80 &&
+        typeof e.time==='boolean' && typeof e.archived==='boolean');
+      check(builtins.includes(e) || (typeof e.id==='string' && uuid.test(e.id)),'Invalid exercise UUID.');
+      check(!ids.has(e.id),'Duplicate exercise ID.');
+      check(!names.has(normalize(e.name)),'Duplicate exercise name.');
+      ids.add(e.id);
+      names.add(normalize(e.name));
+    }
+    if(data.active?.source!==undefined)check(Number.isInteger(data.active.source)&&!!data.plans[data.active.source]);
+    if(data.edit!=null){
+      check(Number.isInteger(data.edit.index)&&!!data.history[data.edit.index]);
+      check(data.edit.draft.mode==='past'&&data.edit.draft.unit===data.history[data.edit.index].unit);
+    }
+    const fields=Object.keys(blank());
+    function workout(w,kind){
+      check(units(w.unit)&&typeof w.name==='string'&&Number.isFinite(w.start)&&Array.isArray(w.items));
+      if(kind==='history')check(Number.isFinite(w.end)&&w.items.length);
+      if(kind==='plan')check(typeof w.day==='string'&&/^\d{4}-\d\d-\d\d$/.test(w.day)&&Number.isFinite(Date.parse(w.day))&&w.items.length);
+      for(const item of w.items){
+        check(ids.has(item.exerciseId),'Unknown exercise reference.');
+        check(Array.isArray(item.sets)&&item.sets.length);
+        for(const s of item.sets){
+          for(const k of fields)check(typeof s[k]==='string'&&(k==='notes'||s[k]===''||(/^\d*\.?\d+(e[+-]?\d+)?$/i.test(s[k])&&Number.isFinite(+s[k]))));
+          if(kind==='history')check(+s.result>0);
+        }
+      }
+    }
+    data.history.forEach(w=>workout(w,'history'));
+    data.plans.forEach(w=>workout(w,'plan'));
+    if(data.active!==null)workout(data.active,'draft');
+    if(data.edit)workout(data.edit.draft,'draft');
+    return data;
+  }
+
+  // Operate on freshly parsed input. Never modify the stored v1 record.
+  function decode(raw){
+    const data=JSON.parse(raw);
+    if(data.version!==1)return validate(data);
+    check(Array.isArray(data.custom));
+    data.plans ??= [];
+    const legacy=data.custom;
+    data.custom=[];
+    const key=e=>JSON.stringify([e.name,e.time]);
+    const byName=new Map(builtins.map(e=>[key(e),e.id]));
+    function register(e,archived){
+      check(typeof e.name==='string' && clean(e.name) && e.name.length<=80 && typeof e.time==='boolean');
+      check(!byName.has(key(e)),'Ambiguous legacy exercise.');
+      const base=clean(e.name);
+      let name=base, n=2;
+      while(catalog(data).some(other=>normalize(other.name)===normalize(name))){
+        const suffix=' ('+(n++)+')';
+        name=base.slice(0,80-suffix.length).trimEnd()+suffix;
+      }
+      const created=writeExercise(data,{name,time:e.time});
+      created.archived=archived;
+      byName.set(key(e),created.id);
+    }
+    for(const e of legacy)register(e,false);
+    for(const w of workouts(data)){
+      for(const item of w.items){
+        if(!byName.has(key(item)))register(item,true);
+        item.exerciseId=byName.get(key(item));
+        delete item.name;
+        delete item.time;
+      }
+    }
+    data.version=2;
+    return validate(data);
+  }
+  return {blank,empty,routines,normalize,catalog,find,usage,writeExercise,remove,transfer,validate,decode};
+})();
+if(typeof module!=='undefined')module.exports=ExerciseStore;
