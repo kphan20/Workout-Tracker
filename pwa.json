@@ -1,0 +1,4 @@
+{
+  "id": "repbook",
+  "assets": ["index.html", "app.js", "style.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"]
+}
