@@ -111,10 +111,32 @@ function currentWorkout(){
 function durationMinutes(w){
  return w.end>w.start?String(Math.max(1,Math.round((w.end-w.start)/60000))):'';
 }
+function datedStart(w){
+ const original=w===db.edit?.draft?db.history[db.edit.index]:null;
+ if(original && w.day===localDay(new Date(original.start)))return original.start;
+ return Math.min(Date.now(),+new Date(w.day+'T12:00'));
+}
+function exerciseSets(workout,id){
+ return workout.items.filter(item=>item.exerciseId===id).flatMap(item=>item.sets);
+}
+const expandedHistory=new WeakSet();
+function previousWorkout(item,i){
+ const current=currentWorkout();
+ const editing=current===db.edit?.draft;
+ const before=current.mode==='past'?datedStart(current):current.mode==='plan'?Infinity:current.start;
+ const previous=db.history.find((w,index)=>
+  (!editing||index!==db.edit.index) && w.start<before &&
+  w.items.some(entry=>entry.exerciseId===item.exerciseId));
+ if(!previous)return '';
+ const sets=exerciseSets(previous,item.exerciseId);
+ return '<details class="previous" data-previous="'+i+'" '+(expandedHistory.has(item)?'open':'')+'>'+
+  '<summary>Previous workout · '+date(previous.start)+'</summary>'+
+  '<p>'+esc(previous.name)+'</p>'+setSummary({exerciseId:item.exerciseId,sets},previous.unit)+'</details>';
+}
 function editor(item,i){
  const e=store.find(db,item.exerciseId);
  return '<section class="card"><div class="row"><h3>'+esc(e.name)+'</h3><button class="icon" aria-label="Remove exercise" data-action="remove" data-i="'+i+'">'+icon('close')+'</button></div>'+
- item.sets.map((s,j)=>{
+ previousWorkout(item,i)+item.sets.map((s,j)=>{
   const field=(k,label)=>'<label>'+label+'<input type="number" min="'+(k==='result'?(e.time?'0.001':'1'):'0')+'" step="'+(k==='result'&&!e.time?'1':'any')+'" inputmode="'+(k==='result'&&!e.time?'numeric':'decimal')+'" placeholder="–" data-field="'+k+'" value="'+esc(s[k])+'" '+(k==='result'&&currentWorkout().mode!=='plan'?'required':'')+'></label>';
   return '<div data-set="'+i+':'+j+'"><div class="row"><b>Set '+(j+1)+'</b>'+button('deleteSet','Remove','',''+i+':'+j)+'</div><div class="fields">'+field('weight','Weight ('+currentWorkout().unit+')')+field('result',e.time?'Time (sec)':'Reps')+field('rir','RIR')+'</div>'+
   '<details '+(s.open?'open':'')+'><summary>Tempo, rest &amp; notes</summary><div class="fields">'+tempo.map(k=>field(k,k[0].toUpperCase()+k.slice(1)+' (s)')).join('')+'</div>'+field('rest','Rest (seconds)')+'<label>Notes<textarea data-field="notes" rows="2">'+esc(s.notes)+'</textarea></label></details></div>';
@@ -134,8 +156,11 @@ function active(w){
   button('discard',editing?'Cancel edits':plan?'Cancel plan changes':'Discard workout','wide')+'</div>';
 }
 function summary(item,unit){
+ return '<h3>'+esc(store.find(db,item.exerciseId).name)+'</h3>'+setSummary(item,unit);
+}
+function setSummary(item,unit){
  const e=store.find(db,item.exerciseId);
- return '<h3>'+esc(e.name)+'</h3>'+item.sets.map((s,i)=>'<div class="note"><b>'+(i+1)+'. '+(s.weight?s.weight+' '+unit+' × ':'')+(s.result?s.result+(e.time?' sec':' reps'):'Open target')+'</b><p>'+[s.rir&&s.rir+' RIR',...tempo.map(k=>+s[k]>0?s[k]+'s '+k:''),s.rest&&s.rest+'s rest'].filter(Boolean).join(' · ')+'</p>'+esc(s.notes)+'</div>').join('');
+ return item.sets.map((s,i)=>'<div class="note"><b>'+(i+1)+'. '+(s.weight?s.weight+' '+unit+' × ':'')+(s.result?s.result+(e.time?' sec':' reps'):'Open target')+'</b><p>'+[s.rir&&s.rir+' RIR',...tempo.map(k=>+s[k]>0?s[k]+'s '+k:''),s.rest&&s.rest+'s rest'].filter(Boolean).join(' · ')+'</p>'+esc(s.notes)+'</div>').join('');
 }
 function historyPage(){
  if(db.edit)return active(db.edit.draft);
@@ -147,12 +172,11 @@ function progress(){
  if(!recorded.has(exercise))exercise=options[0]?.id;
  if(!exercise) return '<h1>Progress</h1><p class="stack">Finish a workout to see your exercise history and personal bests.</p>';
  const sessions=db.history.map(w=>{
-  const entries=w.items.filter(e=>e.exerciseId===exercise);
-  if(!entries.length) return null;
-  const sets=entries.flatMap(e=>e.sets);
+  const sets=exerciseSets(w,exercise);
+  if(!sets.length)return null;
   const factor=w.unit===db.unit?1:w.unit==='lb'?0.45359237:1/0.45359237;
   const value=Math.max(...sets.map(s=>metric==='result'?+s.result:s.weight*factor));
-  return {w,entry:{...entries[0],sets},value:+value.toFixed(3)};
+  return {w,entry:{exerciseId:exercise,sets},value:+value.toFixed(3)};
  }).filter(Boolean);
  const timed=store.find(db,exercise).time;
  const unit=metric==='weight'?db.unit:timed?'sec':'reps';
@@ -322,8 +346,7 @@ function settings(){
 }
 async function saveHistoryEdit(w){
  const original=db.history[db.edit.index];
- const start=w.day===localDay(new Date(original.start))
-  ?original.start:Math.min(Date.now(),+new Date(w.day+'T12:00'));
+ const start=datedStart(w);
  const elapsed=w.duration===durationMinutes(original)
   ?original.end-original.start:Number(w.duration||0)*60000;
  const history=db.history.slice();
@@ -362,7 +385,7 @@ function finish(w){
   db.plans.sort((a,b)=>a.day.localeCompare(b.day));
  }else{
   if(past){
-   w.start=Math.min(Date.now(),+new Date(w.day+'T12:00'));
+   w.start=datedStart(w);
    w.end=w.start+Number(w.duration||0)*60000;
   }else w.end=Date.now();
   const edited=db.edit&&db.history[db.edit.index];
@@ -382,11 +405,19 @@ main.oninput=({target:t})=>{
  save();
 };
 main.addEventListener('toggle',({target:t})=>{
- if(!t.isConnected||!t.closest('[data-set]'))return;
+ if(!t.isConnected)return;
+ if(t.hasAttribute('data-previous')){
+  const item=currentWorkout().items[t.dataset.previous];
+  if(t.open)expandedHistory.add(item);
+  else expandedHistory.delete(item);
+  return;
+ }
+ if(!t.closest('[data-set]'))return;
  const [i,j]=t.closest('[data-set]').dataset.set.split(':');
  currentWorkout().items[i].sets[j].open=t.open;
 },true);
 main.onchange=({target:t})=>{
+ if(t.id==='day' && currentWorkout().mode==='past' && currentWorkout().items.length)return render();
  if(t.id==='exercise')exercise=t.value;
  else if(t.id==='metric')metric=t.value;
  else return;
@@ -430,7 +461,7 @@ document.onclick=event=>{
    break;
   case 'addSet':{
    const sets=w.items[i].sets;
-   sets.push({...blank(),weight:sets.at(-1).weight});
+   sets.push({...sets.at(-1)});
    break;
   }
   case 'deleteSet':{

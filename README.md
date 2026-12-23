@@ -78,6 +78,10 @@ The app saves each edit in browser localStorage, scoped by site and path. No wor
 
 Built-in exercises and routine membership are defined in exercise-store.js. Keep their IDs stable across releases, including when renaming or reordering exercises. Time, rest and tempo are in seconds. RIR means reps in reserve. Each chart point represents the highest value for the selected metric in one workout. Weight charts convert to the current unit.
 
+## Logging sets
+
+**Add set** copies the last set of the current exercise, including notes. Edit the new set independently. Expand **Previous workout** under an exercise to see its sets from the most recent earlier session in the original units. The first set stays blank when you add a new exercise. The dropdown is hidden when there is no earlier session.
+
 ## Custom exercises
 
 In **Exercise library**, tap a custom exercise. During a workout, choose **Add exercise** and tap **Edit** beside its name. Built-in exercises are read-only.
