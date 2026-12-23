@@ -118,7 +118,7 @@ module.exports=async function testDatabase(browser,url,snapshot){
  await context.setOffline(false);
  // An outdated client must not overwrite newer records.
  const rejected=await page.evaluate(async()=>{
-  const stale=repbookDatabase(PWA.storage.local());
+  const stale=createRepbookStorage();
   const copy=await stale.load();
   await repbookStorage.save(structuredClone(copy));
   copy.history=[];

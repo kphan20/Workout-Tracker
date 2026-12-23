@@ -29,7 +29,7 @@ const server=require('node:http').createServer((req,res)=>{
 const {chromium}=require('playwright'),assert=require('node:assert/strict');
 async function snapshot(page){
  return page.evaluate(async()=>{
-  const storage=repbookDatabase(PWA.storage.local());
+  const storage=createRepbookStorage();
   return storage.load(()=>{throw Error('Expected existing database');});
  });
 }

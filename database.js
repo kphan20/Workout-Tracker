@@ -1,16 +1,16 @@
 'use strict';
 
-// The record schema belongs to Repbook. Keep the framework's string adapters
-// usable for recovery snapshots and installations with a custom backend.
-function repbookDatabase(legacy){
- const name=PWA.storageKey('repbook');
- const session={keyPath:'id',indexes:{day:{},exerciseIds:{multiEntry:true}}};
- const schema={
+const sessionStore={keyPath:'id',indexes:{day:{},exerciseIds:{multiEntry:true}}};
+const repbookSchema={
+ version:1,
+ stores:{
   exercises:{keyPath:'id',indexes:{normalizedName:{unique:true}}},
-  workouts:session,plans:session,drafts:{keyPath:'id'},meta:{keyPath:'id'}
- };
- const stores=Object.keys(schema);
- const db=PWA.storage.indexedDB(name,{version:1,stores:schema});
+  workouts:sessionStore,plans:sessionStore,drafts:{keyPath:'id'},meta:{keyPath:'id'}
+ }
+};
+
+function repbookDatabase({name,database:db,legacy}){
+ const stores=Object.keys(repbookSchema.stores);
  let revision,committed;
  const channel=typeof BroadcastChannel==='function'?new BroadcastChannel(name):null;
 
