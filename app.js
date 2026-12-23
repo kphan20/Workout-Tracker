@@ -71,6 +71,7 @@ function save(data=db,onlyDrafts=false){
   active:structuredClone(data.active),edit:structuredClone(data.edit)
  }:JSON.stringify(data);
  dirty=true;
+ main.setAttribute('aria-busy','true');
  window.addEventListener('beforeunload',warnUnsaved);
  pending=pending.then(()=>{
   if(!storage.save)return storage.set(key,snapshot);
@@ -85,6 +86,7 @@ function save(data=db,onlyDrafts=false){
  });
  const thisSave=pending;
  thisSave.then(saved=>{
+  if(pending===thisSave)main.removeAttribute('aria-busy');
   if(saved&&pending===thisSave){
    dirty=false;
    window.removeEventListener('beforeunload',warnUnsaved);
@@ -387,7 +389,7 @@ async function saveHistoryEdit(w){
  window.scrollTo(0,0);
  toast('Workout updated');
 }
-function finish(w){
+async function finish(w){
  if(!w.items.length)return toast('Add an exercise first');
  const editing=w===db.edit?.draft;
  const plan=w.mode==='plan', past=editing||w.mode==='past';
@@ -405,22 +407,27 @@ function finish(w){
   return saveHistoryEdit(w);
  }
  if(!plan&&!confirm(past?'Save this past workout?':'Finish and save this workout?'))return;
+ const next={...db,plans:db.plans.slice(),history:db.history.slice(),active:null};
+ w=structuredClone(w);
  w.name=w.name.trim()||'Workout';
- if(w.planId!==undefined)db.plans=db.plans.filter(plan=>plan.id!==w.planId);
+ if(w.planId!==undefined)next.plans=db.plans.filter(plan=>plan.id!==w.planId);
  delete w.planId;
  if(plan){
-  db.plans.push(w);
-  db.plans.sort((a,b)=>a.day.localeCompare(b.day));
+  next.plans.push(w);
+  next.plans.sort((a,b)=>a.day.localeCompare(b.day));
  }else{
   if(past){
    w.start=datedStart(w);
    w.end=w.start+Number(w.duration||0)*60000;
   }else w.end=Date.now();
-  db.history.unshift(w);
-  db.history.sort((a,b)=>b.start-a.start);
+  next.history.unshift(w);
+  next.history.sort((a,b)=>b.start-a.start);
  }
- db.active=null;
- save();location.hash=plan?'workout':'history';render();window.scrollTo(0,0);
+ document.body.inert=true;
+ try{if(!await save(next))return;}
+ finally{document.body.inert=false;}
+ db=next;
+ location.hash=plan?'workout':'history';render();window.scrollTo(0,0);
 }
 main.oninput=({target:t})=>{
  if(['name','day','duration'].includes(t.id)) currentWorkout()[t.id]=t.value;

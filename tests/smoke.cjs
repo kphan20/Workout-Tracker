@@ -27,7 +27,11 @@ const server=require('node:http').createServer((req,res)=>{
  res.end(file==='pwa-release.js'&&version?data.toString().replace(/"version": "[a-f0-9]+"/, '"version": "test-update"'):data);
 }).listen(0,'127.0.0.1');
 const {chromium}=require('playwright'),assert=require('node:assert/strict');
+async function waitForSave(page){
+ await page.locator('main[aria-busy=true]').waitFor({state:'detached'});
+}
 async function snapshot(page){
+ await waitForSave(page);
  return page.evaluate(async()=>{
   const storage=createRepbookStorage();
   return storage.load(()=>{throw Error('Expected existing database');});
@@ -126,7 +130,7 @@ async function testMigration(browser,url){
  await act('add');await act('pick');
  assert.equal(await p.locator('.previous').count(),0);
  for(const k of ['negative','positive','hold'])assert.equal(await p.inputValue('[data-field='+k+']'),'0');
- await act('finish');await p.reload();
+ await act('finish');await p.locator('[data-action=runPlan]').waitFor();await p.reload();
  const planId=(await snapshot(p)).plans[0].id;
  await click('a[href="#progress"]');await p.getByText(/Finish a workout/).waitFor();
  await click('a[href="#workout"]');await click('summary');await act('editPlan');
@@ -145,7 +149,7 @@ async function testMigration(browser,url){
  await act('past');await p.fill('#name','Earlier session');await p.fill('#day','2099-01-01');
  await act('add');await act('pick');await fill('result','7');
  await act('finish');assert(await p.locator('#day:invalid').count());
- await p.fill('#day','2020-02-20');await p.fill('#duration','42');await p.reload();
+ await p.fill('#day','2020-02-20');await p.fill('#duration','42');await waitForSave(p);await p.reload();
  assert.equal(await p.locator('.previous').count(),0);
  await act('finish');await p.getByText('Feb 20, 2020 · 42 min').waitFor();
  assert.deepEqual(await p.locator('main h2').allTextContents(),['Weekend training','Earlier session']);
@@ -173,7 +177,7 @@ async function testMigration(browser,url){
  await p.locator('[data-action=addSet]').last().click();
  assert.equal(await p.locator('[data-field=result]').last().inputValue(),'60');
  await p.locator('[data-action=deleteSet]').last().click();
- await context.setOffline(true);await p.reload();assert.equal(await p.locator('[data-field=notes]').first().inputValue(),'Test <b>');
+ await waitForSave(p);await context.setOffline(true);await p.reload();assert.equal(await p.locator('[data-field=notes]').first().inputValue(),'Test <b>');
  await act('finish');await click('summary');await p.getByText('60 sec',{exact:false}).first().waitFor();
  await click('a[href="#workout"]');await act('start');await act('add');await act('pick');
  await click('.previous summary');
@@ -197,7 +201,7 @@ async function testMigration(browser,url){
  assert.equal(await p.locator('main h2').first().innerText(),'Workout');
  await click('summary');await act('edit');
  await p.fill('#name','Updated session');await p.fill('#day','2019-01-05');await p.fill('#duration','55');
- await fill('result','72');await p.reload();
+ await fill('result','72');await waitForSave(p);await p.reload();
  assert.equal(await p.inputValue('#name'),'Updated session');
  await click('a[href="#progress"]');await p.selectOption('#exercise',{label:'Test timed'});await p.getByText(/Personal best · 60/).waitFor();
  await click('a[href="#history"]');await act('finish');
