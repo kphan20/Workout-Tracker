@@ -12,16 +12,17 @@ const repbookSchema={
 function repbookDatabase({name,database:db,legacy}){
  const stores=Object.keys(repbookSchema.stores);
  let revision,committed;
- const channel=typeof BroadcastChannel==='function'?new BroadcastChannel(name):null;
+ const channel=db.capabilities?.persistent!==false&&typeof BroadcastChannel==='function'?new BroadcastChannel(name):null;
 
  function transaction(scope,run){
-  return db.transaction(scope,'readwrite',(table,guard)=>{
-   table('meta').get('revision').onsuccess=guard(row=>run(table,guard,row?.value));
+  return db.transaction(scope,'readwrite',tx=>{
+   tx.get('meta','revision',row=>run(tx,row?.value));
   });
  }
 
  function drafts({active,edit}){
-  return new Map([['active',{id:'active',value:active}],['edit',{id:'edit',value:edit}]]);
+  const pending=edit===undefined?{id:'edit'}:{id:'edit',value:edit};
+  return new Map([['active',{id:'active',value:active}],['edit',pending]]);
  }
  function records({custom,history,plans,active,edit,...settings}){
   const sessions=list=>new Map(list.map(value=>[value.id,{
@@ -35,10 +36,10 @@ function repbookDatabase({name,database:db,legacy}){
   const state={id:'state',settings,custom:ids(custom),history:ids(history),plans:ids(plans)};
   return {exercises,workouts:sessions(history),plans:sessions(plans),drafts:drafts({active,edit}),meta:new Map([['state',state]])};
  }
- function read(table,guard,done){
+ function read(tx,done){
   const rows={};
   let remaining=stores.length;
-  for(const key of stores)table(key).getAll().onsuccess=guard(list=>{
+  for(const key of stores)tx.getAll(key,list=>{
    rows[key]=new Map(list.map(row=>[row.id,row]));
    if(--remaining===0)done(rows);
   });
@@ -60,27 +61,26 @@ function repbookDatabase({name,database:db,legacy}){
   if(data.edit===undefined)delete data.edit;
   return ExerciseStore.validate(data);
  }
- function write(table,changes,nextRevision){
+ function write(tx,changes,nextRevision){
   for(const [key,rows] of Object.entries(changes)){
-   const target=table(key);
    const before=committed?.[key]||new Map();
    // Release unique names before a restore swaps names between UUIDs.
    for(const [id,row] of before){
-    if(!rows.has(id)||row.normalizedName!==rows.get(id).normalizedName)target.delete(id);
+    if(!rows.has(id)||row.normalizedName!==rows.get(id).normalizedName)tx.delete(key,id);
    }
    for(const [id,row] of rows){
-    if(JSON.stringify(before.get(id))!==JSON.stringify(row))target.put(row);
+    if(JSON.stringify(before.get(id))!==JSON.stringify(row))tx.put(key,row);
    }
   }
-  table('meta').put({id:'revision',value:nextRevision});
+  tx.put('meta',{id:'revision',value:nextRevision});
  }
  async function load(readLegacy){
   // Check again under the write lock in case two tabs upgrade together.
   const initialized=await db.get('meta','revision');
   const raw=initialized?null:await readLegacy();
   let data;
-  await transaction(stores,(table,guard,current)=>{
-   read(table,guard,rows=>{
+  await transaction(stores,(tx,current)=>{
+   read(tx,rows=>{
     if(current!==undefined){
      if(!Number.isSafeInteger(current)||current<1)throw Error('Invalid database revision.');
      data=assemble(rows);
@@ -90,8 +90,8 @@ function repbookDatabase({name,database:db,legacy}){
     if(initialized||stores.some(key=>rows[key].size))throw Error('Incomplete database.');
     const initial=raw===null?ExerciseStore.empty():ExerciseStore.decode(raw);
     const expected=records(initial);
-    write(table,expected,1);
-    read(table,guard,saved=>{
+    write(tx,expected,1);
+    read(tx,saved=>{
      data=assemble(saved);
      for(const key of stores){
       for(const [id,row] of expected[key]){
@@ -108,9 +108,9 @@ function repbookDatabase({name,database:db,legacy}){
  }
  async function save(snapshot,onlyDrafts){
   const changes=onlyDrafts?{drafts:drafts(snapshot)}:records(ExerciseStore.validate(snapshot));
-  await transaction(onlyDrafts?['drafts','meta']:stores,(table,guard,current)=>{
+  await transaction(onlyDrafts?['drafts','meta']:stores,(tx,current)=>{
    if(current!==revision)throw Error('Another window changed your workouts. Reload before saving.');
-   write(table,changes,current+1);
+   write(tx,changes,current+1);
   });
   Object.assign(committed,changes);
   revision++;

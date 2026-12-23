@@ -76,7 +76,7 @@ Open the published HTTPS URL in Safari and choose Share → Add to Home Screen. 
 
 The app saves edits in IndexedDB on this device. The database name includes the site path. Other scripts on the same origin can access browser storage. No workout data is sent to a server. Clearing site data, device storage eviction or changing the site URL can make records unavailable. Export JSON backups regularly from Settings and keep them private. Restoring replaces the entire local dataset, including the current workout.
 
-Repbook declares its schema in database.js using the framework's `PWA.storage.indexedDB(name, {version, stores})`. The framework manages connections, schema upgrades and transactions. Repbook owns record conversion, validation and migration.
+Repbook declares its schema in database.js and uses the framework's portable transactions. The default in pwa.config.js is `PWA.storage.indexedDB(name, repbookSchema)`. For a small JSON-backed database use `PWA.storage.local(name, repbookSchema)`. For a disposable session use `PWA.storage.memory(name, repbookSchema)`. Keep the separate legacy reader for v1 and v2 recovery. Each backend has its own data. Switching backends does not copy existing v3 records. Export the current backup before switching and restore it in the new backend.
 
 Repbook stores custom exercises in `exercises`, finished sessions in `workouts`, scheduled sessions in `plans`, active sessions and history edits in `drafts`, and settings, record order and a revision counter in `meta`. Each session keeps its exercises and sets in order. Typing updates the changed draft and revision. A stale tab cannot overwrite a newer revision. Reload before continuing if another window changed the database.
 

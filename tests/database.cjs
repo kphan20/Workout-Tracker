@@ -44,6 +44,51 @@ function checkMigration(data,before){
  assert.deepEqual(copy,before);
 }
 
+async function testPortable(page,before){
+ const frozen=[1,2].map(v=>require('./fixtures/repbook-v'+v+'.json'));
+ for(const backend of ['local','memory','indexedDB']){
+  for(const [i,source] of [...frozen,before].entries()){
+   const result=await page.evaluate(async({backend,i,source})=>{
+    const name='portable-'+backend+i;
+    const database=PWA.storage[backend](name,repbookSchema);
+    const legacy=PWA.storage.local();
+    const create=()=>repbookDatabase({name,database,legacy});
+    const app=create();
+    const raw=JSON.stringify(source);
+    await legacy.set(name,raw);
+    const data=await app.load(()=>legacy.get(name));
+    const reopened=create();
+    const reloaded=await reopened.load(()=>{throw Error('Unexpected second migration');});
+    const edited=structuredClone(data);
+    edited.history[0].items[0].sets[0].notes='Changed after migration';
+    await app.save(edited);
+    let conflict=false;
+    try{await reopened.save(reloaded);}
+    catch(error){conflict=error.message.includes('Another window');}
+    const saved=await create().load();
+    const matches=await database.getAllByIndex('workouts','exerciseIds',data.custom[0].id);
+    return {data,reloaded,conflict,original:await legacy.get(name),matches:matches.length,
+     note:saved.history[0].items[0].sets[0].notes};
+   },{backend,i,source});
+   assert.deepEqual(result.reloaded,result.data);
+   assert.deepEqual(JSON.parse(result.original),source);
+   assert.equal(result.conflict,true);
+   assert.equal(result.matches,source.history.length);
+   assert.equal(result.note,'Changed after migration');
+   if(i===2)checkMigration(result.data,source);
+   else if(i===1){
+    assert.deepEqual(result.data.custom,source.custom);
+    assert.equal(result.data.active.planId,result.data.plans[0].id);
+    assert.equal(result.data.edit.workoutId,result.data.history[0].id);
+   }else{
+    assert.equal(result.data.custom[1].archived,true);
+    assert.deepEqual(result.data.history[0].items.map(item=>item.sets),source.history[0].items.map(item=>item.sets));
+   }
+  }
+  console.log(backend+' passed frozen v1/v2 and large migration, indexed lookup, saving and stale writes');
+ }
+}
+
 module.exports=async function testDatabase(browser,url,snapshot){
  const context=await browser.newContext();
  const page=await context.newPage();
@@ -152,6 +197,7 @@ module.exports=async function testDatabase(browser,url,snapshot){
  checkMigration(await snapshot(page),before);
  assert.deepEqual(await page.evaluate(()=>['v1','v2'].map(v=>localStorage.getItem('repbook:'+v+':/'))),[v1,v2]);
  assert.deepEqual(alerts,[]);
+ await testPortable(page,before);
  await context.close();
  const invalid=await browser.newPage();
  await invalid.addInitScript(raw=>{
