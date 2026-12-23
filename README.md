@@ -97,6 +97,8 @@ In **Exercise library**, tap a custom exercise. During a workout, choose **Add e
 
 ## Database upgrade
 
+The synthetic backups in `tests/fixtures` document the historical formats. Keep them frozen when the current model changes. Version 1 uses exercise names and includes a deleted exercise. Version 2 uses exercise IDs and array indexes for plan and history drafts. The browser suite loads each file in an isolated profile, checks migration and reloads offline. Run `node tests/frozen.cjs https://kphan20.github.io/Workout-Tracker/` to repeat those checks against Pages with Playwright and Chrome. The fixtures stay out of the published site.
+
 Before updating, export a backup and close other copies of Repbook. On first launch in each installation, Repbook reads the path-scoped v2 localStorage snapshot, or v1 if v2 is absent. An invalid v2 stops the migration. Version 1 names and tracking types map to stable exercise IDs. Deleted exercises return as archived entries and conflicting names receive numbered suffixes. Check the library after upgrading.
 
 Repbook assigns UUIDs to workouts and plans and resolves draft references before splitting the records. It reads back and verifies the converted records in the same transaction. If migration fails, Repbook stops before accepting edits and offers any readable original for download. Reload to retry. After a successful migration, only IndexedDB receives updates. The unchanged localStorage snapshots remain available under **Settings → Download pre-migration backup**. These snapshots exclude later changes. Use **Export backup** for current data. New exports use version 3 and the app accepts versions 1, 2 and 3.

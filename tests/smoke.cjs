@@ -38,12 +38,7 @@ async function snapshot(page){
  });
 }
 async function testMigration(browser,url){
- const {blank}=require('../exercise-store.js');
- const original=JSON.stringify({version:1,unit:'kg',active:null,custom:[{name:'Cable Row',time:false}],
-  history:[{name:'Existing session',unit:'kg',start:100,end:200,items:[
-   {name:'Cable Row',time:false,sets:[{...blank(),result:'8',notes:'Keep me'}]},
-   {name:'Deleted hold',time:true,sets:[{...blank(),result:'21'}]}
-  ]}]});
+ const original=require('node:fs').readFileSync(require.resolve('./fixtures/repbook-v1.json'),'utf8');
  const context=await browser.newContext();
  const page=await context.newPage();
  await page.addInitScript(raw=>{
@@ -86,6 +81,7 @@ async function testMigration(browser,url){
  try{
  const url='http://127.0.0.1:'+server.address().port+'/';
  await testMigration(browser,url);
+ await require('./frozen.cjs')(browser,url);
  await require('./database.cjs')(browser,url,snapshot);
  const evening=await browser.newContext({timezoneId:'America/New_York'});
  const local=await evening.newPage();
@@ -106,7 +102,11 @@ async function testMigration(browser,url){
  const errors=[];
  p.on('pageerror',e=>errors.push(e.message));
  p.on('dialog',d=>d.accept());
- const click=s=>p.locator(s).first().click(), act=s=>click('[data-action="'+s+'"]');
+ const click=async s=>{
+  await p.locator(s).first().click();
+  await waitForSave(p);
+ };
+ const act=s=>click('[data-action="'+s+'"]');
  const fill=(k,v)=>p.locator('[data-field="'+k+'"]').last().fill(v);
  await p.goto(url);
  await p.evaluate(()=>navigator.serviceWorker.ready);
@@ -173,7 +173,8 @@ async function testMigration(browser,url){
  }
  await fill('result','12');
  assert.equal(await p.locator('[data-field=result]').first().inputValue(),'8');
- await act('add');await act('createAdd');await p.fill('form input','Test timed');await p.selectOption('form select',{index:1});await click('form button');await fill('result','60');
+ await act('add');await act('createAdd');await p.fill('form input','Test timed');await p.selectOption('form select',{index:1});await click('form button');
+ await p.locator('main .card').filter({hasText:'Test timed'}).locator('[data-field=result]').fill('60');
  await p.locator('[data-action=addSet]').last().click();
  assert.equal(await p.locator('[data-field=result]').last().inputValue(),'60');
  await p.locator('[data-action=deleteSet]').last().click();

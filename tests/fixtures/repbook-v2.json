@@ -1,0 +1,145 @@
+{
+  "version": 2,
+  "unit": "kg",
+  "active": {
+    "name": "In progress",
+    "unit": "lb",
+    "start": 1741190400000,
+    "source": 0,
+    "items": [
+      {
+        "exerciseId": "5cd50789-2e10-493b-985e-4cbf154c5c64",
+        "sets": [
+          {
+            "weight": "22.5",
+            "result": "8",
+            "rir": "1",
+            "negative": "3",
+            "positive": "1",
+            "hold": "0",
+            "rest": "90",
+            "notes": "Keep me"
+          }
+        ]
+      }
+    ]
+  },
+  "custom": [
+    {
+      "name": "Cable Row",
+      "time": false,
+      "id": "5cd50789-2e10-493b-985e-4cbf154c5c64",
+      "archived": false
+    }
+  ],
+  "history": [
+    {
+      "name": "Existing session",
+      "unit": "kg",
+      "start": 1741082400000,
+      "end": 1741086000000,
+      "items": [
+        {
+          "exerciseId": "5cd50789-2e10-493b-985e-4cbf154c5c64",
+          "sets": [
+            {
+              "weight": "22.5",
+              "result": "8",
+              "rir": "1",
+              "negative": "3",
+              "positive": "1",
+              "hold": "0",
+              "rest": "90",
+              "notes": "Keep me"
+            }
+          ]
+        },
+        {
+          "exerciseId": "builtin-024",
+          "sets": [
+            {
+              "weight": "",
+              "result": "21",
+              "rir": "1",
+              "negative": "3",
+              "positive": "1",
+              "hold": "0",
+              "rest": "90",
+              "notes": "Hold steady"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "plans": [
+    {
+      "name": "Next session",
+      "unit": "lb",
+      "start": 1741086000000,
+      "day": "2099-06-01",
+      "mode": "plan",
+      "items": [
+        {
+          "exerciseId": "5cd50789-2e10-493b-985e-4cbf154c5c64",
+          "sets": [
+            {
+              "weight": "22.5",
+              "result": "8",
+              "rir": "1",
+              "negative": "3",
+              "positive": "1",
+              "hold": "0",
+              "rest": "90",
+              "notes": "Keep me"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "edit": {
+    "index": 0,
+    "draft": {
+      "name": "Corrected session",
+      "unit": "kg",
+      "start": 1741082400000,
+      "end": 1741086000000,
+      "items": [
+        {
+          "exerciseId": "5cd50789-2e10-493b-985e-4cbf154c5c64",
+          "sets": [
+            {
+              "weight": "22.5",
+              "result": "8",
+              "rir": "1",
+              "negative": "3",
+              "positive": "1",
+              "hold": "0",
+              "rest": "90",
+              "notes": "Keep me"
+            }
+          ]
+        },
+        {
+          "exerciseId": "builtin-024",
+          "sets": [
+            {
+              "weight": "",
+              "result": "21",
+              "rir": "1",
+              "negative": "3",
+              "positive": "1",
+              "hold": "0",
+              "rest": "90",
+              "notes": "Hold steady"
+            }
+          ]
+        }
+      ],
+      "mode": "past",
+      "duration": "60",
+      "day": "2025-03-04"
+    }
+  }
+}
