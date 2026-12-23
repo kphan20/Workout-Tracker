@@ -24,6 +24,8 @@ const button = (act,title,cls='',i='') => '<button type="button" class="'+cls+'"
 const key=PWA.storageKey('repbook:v3');
 const legacyKeys=['v2','v1'].map(version=>PWA.storageKey('repbook:'+version));
 let db, exercise, metric='result';
+let progressView='exercise',period='all',muscle;
+const periods={all:'All time',year:'1 year',ytd:'Year to date',month:'1 month',week:'1 week'};
 const storage=window.repbookStorage;
 const {toast,localDay}=PWA;
 let original;
@@ -214,26 +216,107 @@ function historyPage(){
  if(db.edit)return active(db.edit.draft);
  return '<h1>History</h1><div class="stack">'+(db.history.map((w,i)=>'<section class="card"><small>'+date(w.start)+(w.end>w.start?' · '+durationMinutes(w)+' min':'')+'</small><h2>'+esc(w.name)+'</h2><details><summary>'+w.items.length+' exercises · '+w.items.reduce((n,e)=>n+e.sets.length,0)+' sets</summary>'+w.items.map(e=>summary(e,w.unit)).join('')+'<div class="row">'+button('edit','Edit workout','soft',i)+button('delete','Delete workout','danger',i)+'</div>'+'</details></section>').join('')||'<p>Finished workouts will appear here.</p>')+'</div>';
 }
+// Use device calendar days, including today, even across daylight saving changes.
+function progressHistory(){
+ if(period==='all')return db.history;
+ const now=new Date();
+ const year=now.getFullYear(),month=now.getMonth(),day=now.getDate();
+ let start;
+ if(period==='week')start=new Date(year,month,day-6);
+ else if(period==='ytd')start=new Date(year,0,1);
+ else{
+  const target=month-(period==='year'?12:1);
+  const lastDay=new Date(year,target+1,0).getDate();
+  start=new Date(year,target,Math.min(day,lastDay));
+ }
+ const tomorrow=new Date(year,month,day+1);
+ return db.history.filter(w=>w.start>=start&&w.start<tomorrow);
+}
+function progressSelect(id,label,options,selected){
+ return '<select id="'+id+'" aria-label="'+label+'">'+options.map(e=>
+  '<option value="'+e.id+'" '+(e.id===selected?'selected':'')+'>'+esc(e.name)+'</option>'
+ ).join('')+'</select>';
+}
 function progress(){
+ const title='<h1>Progress</h1>';
+ if(!db.history.length)return title+'<p class="stack">Finish a workout to see your exercise history and personal bests.</p>';
+ const ranges=Object.entries(periods).map(([id,name])=>({id,name}));
+ const history=progressHistory();
+ const tabs=[['exercise','Exercise'],['muscle','Muscle group']].map(([key,label])=>
+  '<button type="button" data-action="progressView" data-i="'+key+'" aria-pressed="'+(progressView===key)+'">'+label+'</button>'
+ ).join('');
+ return '<div class="row progress-heading">'+title+progressSelect('period','Date range',ranges,period)+'</div>'+
+  '<div class="stack"><div class="progress-tabs" role="group" aria-label="View progress by">'+tabs+'</div>'+
+  (progressView==='exercise'?exerciseProgress(history):muscleProgress(history))+'</div>';
+}
+function exerciseProgress(history){
  const recorded=new Set(db.history.flatMap(w=>w.items.map(e=>e.exerciseId)));
  const options=store.catalog(db).filter(e=>recorded.has(e.id)).sort((a,b)=>a.name.localeCompare(b.name));
  if(!recorded.has(exercise))exercise=options[0]?.id;
- if(!exercise) return '<h1>Progress</h1><p class="stack">Finish a workout to see your exercise history and personal bests.</p>';
- const sessions=db.history.map(w=>{
+ const selector='<label>Exercise'+progressSelect('exercise','Exercise',options,exercise)+'</label>';
+ const sessions=history.map(w=>{
   const sets=exerciseSets(w,exercise);
   if(!sets.length)return null;
   const factor=w.unit===db.unit?1:w.unit==='lb'?0.45359237:1/0.45359237;
   const value=Math.max(...sets.map(s=>metric==='result'?+s.result:s.weight*factor));
   return {w,entry:{exerciseId:exercise,sets},value:+value.toFixed(3)};
  }).filter(Boolean);
+ if(!sessions.length)return selector+'<p>No workouts for this exercise in this date range.</p>';
  const timed=store.find(db,exercise).time;
  const unit=metric==='weight'?db.unit:timed?'sec':'reps';
  const best=Math.max(...sessions.map(s=>s.value));
  const points=sessions.slice().reverse().map(({value},i)=>[sessions.length===1?250:16+468*i/(sessions.length-1),144-125*value/(best||1)]);
- return '<h1>Progress</h1><div class="stack"><label>Exercise<select id="exercise">'+options.map(e=>'<option value="'+e.id+'" '+(e.id===exercise?'selected':'')+'>'+esc(e.name)+'</option>').join('')+'</select></label>'+
- '<section class="card"><select aria-label="Metric" id="metric"><option value="result">Best '+(timed?'time':'reps')+' per workout</option><option value="weight" '+(metric==='weight'?'selected':'')+'>Heaviest weight per workout</option></select><h2>Personal best · '+best+' '+unit+'</h2>'+
+ return selector+
+ '<section class="card exercise-chart"><select aria-label="Metric" id="metric"><option value="result">Best '+(timed?'time':'reps')+' per workout</option><option value="weight" '+(metric==='weight'?'selected':'')+'>Heaviest weight per workout</option></select><h2>'+(period==='all'?'Personal best':'Best in range')+' · '+best+' '+unit+'</h2>'+
  '<svg class="chart" viewBox="0 0 500 160" role="img" aria-label="Best '+unit+' by workout, oldest first"><path stroke="#414846" d="M0 19H500M0 82H500M0 144H500"/><polyline stroke="#a2c9be" stroke-width="4" fill="none" points="'+points.join(' ')+'"/>'+points.map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="5" fill="#a2c9be"/>').join('')+'</svg><div class="row"><small>'+date(sessions.at(-1).w.start)+'</small><small>'+date(sessions[0].w.start)+'</small></div></section>'+
- sessions.map(({w,entry,value})=>'<details class="card"><summary>'+date(w.start)+' · '+value+' '+unit+' · '+esc(w.name)+'</summary>'+summary(entry,w.unit)+'</details>').join('')+'</div>';
+ sessions.map(({w,entry,value})=>'<details class="card"><summary>'+date(w.start)+' · '+value+' '+unit+' · '+esc(w.name)+'</summary>'+summary(entry,w.unit)+'</details>').join('');
+}
+function muscleProgress(history){
+ const catalog=new Map(store.catalog(db).map(e=>[e.id,e]));
+ if(!muscle){
+  for(const w of db.history){
+   for(const item of w.items){
+    const e=catalog.get(item.exerciseId);
+    muscle=e.primaryMuscles?.[0]||e.secondaryMuscles?.[0];
+    if(muscle)break;
+   }
+   if(muscle)break;
+  }
+  muscle??=MuscleGroups.all[0].id;
+ }
+ const options=[...MuscleGroups.all].sort((a,b)=>a.name.localeCompare(b.name));
+ const selector='<label>Muscle group'+progressSelect('muscle','Muscle group',options,muscle)+'</label>';
+ const totals={Primary:0,Secondary:0};
+ const exercises=new Map(),sessions=[];
+ for(const w of history){
+  const matches=[];
+  let count=0;
+  for(const item of w.items){
+   const e=catalog.get(item.exerciseId);
+   const role=e.primaryMuscles?.includes(muscle)?'Primary':e.secondaryMuscles?.includes(muscle)?'Secondary':null;
+   if(!role)continue;
+   const sets=item.sets.length;
+   totals[role]+=sets;
+   count+=sets;
+   if(!exercises.has(e.id))exercises.set(e.id,{e,role,sets:0});
+   exercises.get(e.id).sets+=sets;
+   matches.push({item,role});
+  }
+  if(count)sessions.push({w,matches,count});
+ }
+ if(!sessions.length)return selector+'<p>No matching sets in this date range. Custom exercises count once you assign their muscles in the exercise library.</p>';
+ const rows=[...exercises.values()].sort((a,b)=>b.sets-a.sets||a.e.name.localeCompare(b.e.name));
+ const setCount=n=>n+(n===1?' set':' sets');
+ const stats=[[sessions.length,'Workouts'],[totals.Primary,'Primary sets'],[totals.Secondary,'Secondary sets']];
+ return selector+'<section class="card muscle-report"><div class="muscle-stats">'+
+  stats.map(([value,label])=>'<div><b>'+value+'</b><small>'+label+'</small></div>').join('')+'</div>'+
+  '<h3>Sets by exercise · '+(totals.Primary+totals.Secondary)+'</h3>'+rows.map(({e,role,sets})=>
+   '<button type="button" class="muscle-row" data-action="showExercise" data-i="'+e.id+'">'+
+   '<span>'+esc(e.name)+'<small>'+role+'</small></span><b>'+setCount(sets)+'</b>'+icon('next')+
+   '<span class="set-track"><span style="width:'+(100*sets/rows[0].sets)+'%"></span></span></button>'
+  ).join('')+'</section><h2>Workouts</h2>'+
+  sessions.map(({w,matches,count})=>'<details class="card"><summary>'+date(w.start)+' · '+setCount(count)+' · '+esc(w.name)+'</summary>'+
+   matches.map(({item,role})=>'<div><small>'+role+'</small>'+summary(item,w.unit)+'</div>').join('')+'</details>').join('');
 }
 function render(){
  const tabs=['workout','history','progress'];
@@ -522,8 +605,11 @@ main.onchange=({target:t})=>{
  if(t.id==='day' && currentWorkout().mode==='past' && currentWorkout().items.length)return render();
  if(t.id==='exercise')exercise=t.value;
  else if(t.id==='metric')metric=t.value;
+ else if(t.id==='period')period=t.value;
+ else if(t.id==='muscle')muscle=t.value;
  else return;
  render();
+ document.getElementById(t.id)?.focus({preventScroll:true});
 };
 document.onclick=event=>{
  const b=event.target.closest('[data-action]');
@@ -531,6 +617,19 @@ document.onclick=event=>{
  const {action,i}=b.dataset;
  const w=currentWorkout();
  switch(action){
+  case 'progressView':
+   progressView=i;
+   render();
+   main.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+   return;
+  case 'showExercise':
+   exercise=i;
+   metric='result';
+   progressView='exercise';
+   render();
+   $('#exercise').focus({preventScroll:true});
+   window.scrollTo(0,0);
+   return;
   case 'close':return modal.close();
   case 'settings':return settings();
   case 'library':return picker(false);

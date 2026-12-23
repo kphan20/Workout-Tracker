@@ -92,14 +92,14 @@ async function testPortable(page,before){
 module.exports=async function testDatabase(browser,url,snapshot){
  const context=await browser.newContext();
  const page=await context.newPage();
- page.setDefaultTimeout(8000);
+ page.setDefaultTimeout(15000);
  const before=fixture();
  const old={version:1,unit:'lb',custom:[],history:[],active:null};
  const v1=JSON.stringify(old),v2=JSON.stringify(before);
  await context.addInitScript(({v1,v2})=>{
-  if(localStorage.getItem('repbook:v1:/')===null){
-   localStorage.setItem('repbook:v1:/',v1);
-   localStorage.setItem('repbook:v2:/',v2);
+  if(localStorage.getItem('repbook:v1:'+location.pathname)===null){
+   localStorage.setItem('repbook:v1:'+location.pathname,v1);
+   localStorage.setItem('repbook:v2:'+location.pathname,v2);
   }
   window.writes=[];
   const put=IDBObjectStore.prototype.put;
@@ -130,10 +130,11 @@ module.exports=async function testDatabase(browser,url,snapshot){
  checkMigration(data,before);
  assert.deepEqual(await snapshot(peer),data);
  await peer.close();
- assert.deepEqual(await page.evaluate(()=>['v1','v2'].map(v=>localStorage.getItem('repbook:'+v+':/'))),[v1,v2]);
+ const originals=()=>page.evaluate(()=>['v1','v2'].map(v=>localStorage.getItem('repbook:'+v+':'+location.pathname)));
+ assert.deepEqual(await originals(),[v1,v2]);
  const indexInfo=await page.evaluate(async id=>{
   const db=await new Promise(resolve=>{
-   const request=indexedDB.open('repbook:/');
+   const request=indexedDB.open('repbook:'+location.pathname);
    request.onsuccess=()=>resolve(request.result);
   });
   const names=Array.from(db.objectStoreNames);
@@ -195,18 +196,18 @@ module.exports=async function testDatabase(browser,url,snapshot){
  await page.click('[data-action=settings]');
  await restore(v2);
  checkMigration(await snapshot(page),before);
- assert.deepEqual(await page.evaluate(()=>['v1','v2'].map(v=>localStorage.getItem('repbook:'+v+':/'))),[v1,v2]);
+ assert.deepEqual(await originals(),[v1,v2]);
  assert.deepEqual(alerts,[]);
  await testPortable(page,before);
  await context.close();
  const invalid=await browser.newPage();
  await invalid.addInitScript(raw=>{
-  localStorage.setItem('repbook:v1:/',raw);
-  localStorage.setItem('repbook:v2:/','{truncated');
+  localStorage.setItem('repbook:v1:'+location.pathname,raw);
+  localStorage.setItem('repbook:v2:'+location.pathname,'{truncated');
  },v1);
  await invalid.goto(url);
  await invalid.locator('[data-action=recover]').waitFor();
- assert.equal(await invalid.evaluate(()=>localStorage.getItem('repbook:v2:/')),'{truncated');
+ assert.equal(await invalid.evaluate(()=>localStorage.getItem('repbook:v2:'+location.pathname)),'{truncated');
  await invalid.close();
  console.log('Verified rollback, concurrent migration, 1440 historical sets, indexes, draft-only writes, offline reload, stale writes and v1/v2 restores');
 };

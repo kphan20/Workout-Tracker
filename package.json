@@ -1,0 +1,15 @@
+{
+  "name": "repbook",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node framework/kit.mjs sync && node framework/kit.mjs check && node --test tests/framework-update.test.mjs tests/exercises.test.cjs tests/release.test.mjs framework/local-day.test.cjs framework/storage.test.cjs && node tests/smoke.cjs",
+    "deploy": "node scripts/deploy.mjs",
+    "test:live": "node tests/smoke.cjs --live"
+  },
+  "devDependencies": {
+    "playwright": "1.56.1"
+  }
+}

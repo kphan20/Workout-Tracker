@@ -7,14 +7,8 @@ runs:
       with:
         node-version: 22
         package-manager-cache: false
-    - name: Generate and verify the offline release
+    - name: Generate the offline release and test Repbook in Chrome
       shell: bash
       run: |
-        node framework/kit.mjs sync
-        node framework/kit.mjs check
-    - name: Test Repbook in Chrome
-      shell: bash
-      run: |
-        node --test tests/framework-update.test.mjs tests/exercises.test.cjs tests/release.test.mjs
-        npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright@1.56.1
-        NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tests/smoke.cjs
+        npm ci --ignore-scripts --no-audit --no-fund
+        npm test

@@ -36,6 +36,21 @@
 .list .row .item{min-width:0}
 .list .row .soft{flex:none}
 .chart{width:100%;height:auto;display:block;margin:20px 0 4px}
+.progress-heading select{width:auto;max-width:50%}
+.progress-tabs{display:flex;padding:4px;border-radius:14px;background:var(--panel)}
+.progress-tabs button{flex:1;min-height:44px;border-radius:11px;color:var(--muted)}
+.progress-tabs [aria-pressed=true]{color:#121515;background:var(--accent)}
+.exercise-chart h2{margin-top:18px}
+.muscle-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;padding-bottom:18px;border-bottom:1px solid var(--line);margin-bottom:20px}
+.muscle-stats b{display:block;font-size:26px;letter-spacing:-.7px}
+.muscle-stats small{display:block;font-size:13px}
+.muscle-row{display:grid;grid-template-columns:1fr auto 18px;gap:8px;width:100%;padding-top:18px;text-align:left}
+.muscle-row>span:first-child{overflow-wrap:anywhere;min-width:0}
+.muscle-row small{display:block;font-weight:400}
+.muscle-row svg{width:17px;color:var(--muted)}
+.set-track,.set-track span{display:block;border-radius:4px;height:6px}
+.set-track{grid-column:1/-1;background:var(--line)}
+.set-track span{background:var(--accent)}
 @media(max-width:850px){
 .tile{padding:15px;gap:10px}
 .art{width:48px;height:48px}

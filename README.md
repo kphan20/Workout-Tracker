@@ -1,6 +1,33 @@
 # Repbook
 
-A static workout logger. For local development, clone with submodules, run `node framework/kit.mjs sync` to generate the offline manifest, then run `python -m http.server 8000` and visit `http://localhost:8000/`. No backend is needed.
+A static workout logger that runs offline. No backend is needed.
+
+## Test and deploy
+
+Install Git, Node.js 20 or newer with npm, and Google Chrome. GitHub Actions uses Node.js 22. [Clone with the framework](#clone-with-the-framework) and run the following from the tracker directory.
+
+```sh
+npm ci
+npm test
+```
+
+Run `npm ci` once per checkout and again when the lockfile changes. It installs the pinned Playwright dependency locally. No global Playwright installation or `NODE_PATH` setting is needed.
+
+| Command | What it does |
+| --- | --- |
+| `npm test` | Generates and checks the offline manifest, runs the tracker and framework tests, then starts a temporary local server for Chrome. Covers migrations, storage, offline updates, logging, reordering and progress. |
+| `npm run deploy -- --dry-run` | Previews the push of the current commit to `origin/main` without publishing. Uncommitted files are excluded. |
+| `npm run deploy` | Pushes the current commit from the checked-out branch to `origin/main`. A new commit there triggers the Pages workflow. |
+| `npm run test:live` | Prints the published cache version and checks the [live site](https://kphan20.github.io/Workout-Tracker/) in disposable Chrome profiles. Tests frozen and generated migrations, rollback, restore, offline reloads and reordering using synthetic data. |
+
+### Publishing a change
+
+1. Run `npm test` and review `git status`. Stage the intended files and commit them. Leave the generated `pwa-release.js` and `node_modules/` ignored.
+2. Run `npm run deploy -- --dry-run` to check the destination. Run `npm run deploy` to push. The command requires a clean working tree and GitHub write access. It never stages files, creates commits, force-pushes or publishes the framework repository. If the framework pin changed, publish that framework commit first.
+3. Wait for both jobs in [Publish Repbook](https://github.com/kphan20/Workout-Tracker/actions/workflows/pages.yml) to succeed. The deploy command returns after the Git push. GitHub Actions runs `npm test` before publishing. An up-to-date push does not trigger a build.
+4. Run `npm run test:live`. It tests the version currently served, which may differ from your checkout. Compare its printed version with the version in your generated `pwa-release.js` when verifying a specific release.
+
+For a manual local preview, run `node framework/kit.mjs sync`, then `python -m http.server 8000` and visit [localhost](http://localhost:8000/).
 
 ## Semi-automatic updates with GitHub Actions
 
@@ -43,6 +70,7 @@ Repbook pins a commit of [pwa-framework](https://github.com/kphan20/pwa-framewor
 
 ```sh
 git clone --recurse-submodules https://github.com/kphan20/Workout-Tracker.git
+cd Workout-Tracker
 ```
 
 For an existing checkout, run `git submodule sync -- framework` followed by `git submodule update --init framework`.
@@ -54,9 +82,7 @@ Commit and push shared changes in the framework repository. From the tracker, fe
 ```sh
 git -C framework fetch origin
 git -C framework switch --detach origin/main
-node framework/kit.mjs sync
-node framework/kit.mjs check
-node tests/smoke.cjs
+npm test
 git add framework
 ```
 
@@ -95,6 +121,14 @@ In **Exercise library**, tap a custom exercise. During a workout, choose **Add e
 - **Transfer data** moves every reference to another active exercise of the same tracking type, or to a new exercise. Review the counts before confirming. They include draft copies as well as saved sessions. When the two exercises occur in one session their sets are combined in the original order. Export a backup first if you might need to undo this.
 - **Delete exercise** appears only for custom exercises with no references in history, plans, active sessions or history edits. Transferring keeps the source entry until you decide to delete it. Deletion releases its name.
 
+## Progress
+
+Choose **Exercise** or **Muscle group** on the Progress screen. The date range applies to both views for the current session. **All time** shows your personal best. Other ranges show your best within that period. **1 week** includes today and the previous six local dates. **1 month** and **1 year** start on the matching calendar date, or the last day of that month when needed. **Year to date** starts on January 1. Repbook uses the workout's local start date.
+
+Select a muscle to see completed workouts, primary and secondary set counts, and a breakdown by exercise. Each matching set counts once for that muscle, including repeated exercises. A set can contribute to multiple muscles, so adding counts across muscles can double-count work. Tap an exercise to open its reps or time chart for the same period. Expand a workout to see the matching sets and notes.
+
+Muscle reports use the current exercise definitions, including archived exercises. Assigning muscles to a custom exercise includes its earlier sessions in the report. Plans and unsaved edits are excluded.
+
 ## Muscle group definitions
 
 Open **Exercise library** and select a built-in exercise to see its typical primary and secondary muscles. These are defaults for common variations. For a different emphasis, create a custom variation with a distinct name.
@@ -113,7 +147,7 @@ Repbook assigns UUIDs to workouts and plans and resolves draft references before
 
 ## Browser checks
 
-Run `node --test tests/exercises.test.cjs` for migration, identity, validation and transfer tests. With Playwright available to Node and Chrome installed, run `node tests/smoke.cjs` from the project root. The test starts its own loopback server, uses a disposable browser context and simulates a new worker version.
+Run `node --test tests/exercises.test.cjs` for just the exercise migration, identity, validation and transfer tests. Use `npm test` for the full suite.
 
 ## Past and planned workouts
 
