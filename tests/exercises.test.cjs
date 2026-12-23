@@ -4,7 +4,7 @@ const store = require('../exercise-store.js');
 
 const add=(db,name,time=false)=>store.writeExercise(db,{name,time});
 const set=notes=>({...store.blank(),notes,result:'8',rir:'1',weight:'22.5',rest:'90',negative:'3'});
-const workout=items=>({name:'Upper',unit:'kg',start:100,end:200,items});
+const workout=items=>({id:crypto.randomUUID(),name:'Upper',unit:'kg',start:100,end:200,items});
 const oldItem=(name,time=false)=>({name,time,sets:[set(name)]});
 const decode=data=>store.decode(JSON.stringify(data));
 
@@ -76,7 +76,7 @@ test('transfers coalesce only matching entries and preserve every set and field 
  assert.deepEqual(decode(db),db);
 });
 
-test('reject malformed v2 imports and duplicate identities',()=>{
+test('reject malformed imports and duplicate identities',()=>{
  const db=store.empty();
  const a=add(db,'One'),b=add(db,'Two');
  assert.throws(()=>decode({...db,custom:[a,{...b,id:a.id}]}),/Duplicate exercise ID/);
@@ -85,4 +85,34 @@ test('reject malformed v2 imports and duplicate identities',()=>{
  assert.throws(()=>decode({...db,custom:[{...a,id:'builtin-001'}]}),/Invalid exercise UUID/);
  assert.throws(()=>decode({...db,active:workout([{exerciseId:'unknown',sets:[set('')]}])}),/reference/);
  assert.throws(()=>decode({...db,version:99}));
+});
+
+test('upgrade plan and history edits to stable references before sorting',()=>{
+ const item={exerciseId:'builtin-001',sets:[set('unchanged')]};
+ const a=workout([item]),b=workout([item]);
+ delete a.id;
+ delete b.id;
+ const plan={...a,mode:'plan',day:'2027-01-02'};
+ const old={version:2,unit:'kg',custom:[],history:[a,b],plans:[plan,{...plan,name:'Other'}],
+  active:{...plan,source:0},edit:{index:1,draft:{...b,mode:'past'}}};
+ const db=decode(old);
+ assert.equal(db.active.id,db.plans[0].id);
+ assert.equal(db.active.planId,db.plans[0].id);
+ assert.equal(db.edit.workoutId,db.history[1].id);
+ db.plans.reverse();
+ db.history.reverse();
+ assert.deepEqual(decode(db),db);
+ assert.throws(()=>decode({...old,active:{...plan,source:2}}));
+ assert.throws(()=>decode({...old,edit:{...old.edit,index:-1}}));
+ assert.throws(()=>decode({...db,plans:[]}),/source plan/);
+ assert.throws(()=>decode({...db,edit:{...db.edit,workoutId:db.history[1].id}}),/workout edit/);
+ assert.throws(()=>decode({...db,history:[db.history[0],db.history[0]]}),/duplicate workout/);
+});
+
+test('reject generated workout UUID collisions during creation and migration',t=>{
+ const w=workout([{exerciseId:'builtin-001',sets:[set('original')]}]);
+ const db={...store.empty(),history:[w]};
+ t.mock.method(crypto,'randomUUID',()=>w.id);
+ assert.throws(()=>store.sessionId(db),/collision/);
+ assert.throws(()=>decode({...db,version:2,history:[w,w]}),/duplicate workout/);
 });

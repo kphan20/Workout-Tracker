@@ -27,6 +27,12 @@ const server=require('node:http').createServer((req,res)=>{
  res.end(file==='pwa-release.js'&&version?data.toString().replace(/"version": "[a-f0-9]+"/, '"version": "test-update"'):data);
 }).listen(0,'127.0.0.1');
 const {chromium}=require('playwright'),assert=require('node:assert/strict');
+async function snapshot(page){
+ return page.evaluate(async()=>{
+  const storage=repbookDatabase(PWA.storage.local());
+  return storage.load(()=>{throw Error('Expected existing database');});
+ });
+}
 async function testMigration(browser,url){
  const {blank}=require('../exercise-store.js');
  const original=JSON.stringify({version:1,unit:'kg',active:null,custom:[{name:'Cable Row',time:false}],
@@ -38,10 +44,10 @@ async function testMigration(browser,url){
  const page=await context.newPage();
  await page.addInitScript(raw=>{
   if(!localStorage.getItem('repbook:v1:/'))localStorage.setItem('repbook:v1:/',raw);
-  const set=Storage.prototype.setItem;
-  Storage.prototype.setItem=function(key,value){
-   if(key==='repbook:v2:/' && !sessionStorage.allowWrite)throw new Error('Simulated quota error');
-   return set.call(this,key,value);
+  const put=IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put=function(...args){
+   if(this.name==='workouts'&&!sessionStorage.allowWrite)throw new DOMException('Simulated quota error','QuotaExceededError');
+   return put.apply(this,args);
   };
  },original);
  await page.goto(url);
@@ -51,7 +57,7 @@ async function testMigration(browser,url){
  await page.evaluate(()=>sessionStorage.allowWrite='yes');
  await page.reload();
  await page.locator('[data-action=library]').waitFor();
- const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('repbook:v2:/')));
+ const saved=()=>snapshot(page);
  const data=await saved();
  assert.equal(data.history[0].items[0].sets[0].notes,'Keep me');
  assert.equal(data.custom[1].archived,true);
@@ -76,6 +82,7 @@ async function testMigration(browser,url){
  try{
  const url='http://127.0.0.1:'+server.address().port+'/';
  await testMigration(browser,url);
+ await require('./database.cjs')(browser,url,snapshot);
  const evening=await browser.newContext({timezoneId:'America/New_York'});
  const local=await evening.newPage();
  await local.clock.setFixedTime(new Date('2027-01-01T02:00:00Z'));
@@ -120,12 +127,20 @@ async function testMigration(browser,url){
  assert.equal(await p.locator('.previous').count(),0);
  for(const k of ['negative','positive','hold'])assert.equal(await p.inputValue('[data-field='+k+']'),'0');
  await act('finish');await p.reload();
+ const planId=(await snapshot(p)).plans[0].id;
  await click('a[href="#progress"]');await p.getByText(/Finish a workout/).waitFor();
  await click('a[href="#workout"]');await click('summary');await act('editPlan');
  await fill('result','9');await act('finish');
+ assert.equal((await snapshot(p)).plans[0].id,planId);
  await act('runPlan');await fill('result','10');await act('discard');
  await act('runPlan');assert.equal(await p.inputValue('[data-field=result]'),'9');
+ const run=(await snapshot(p)).active;
+ assert.equal(run.planId,planId);
+ assert.notEqual(run.id,planId);
  await act('finish');await click('a[href="#workout"]');
+ const completed=await snapshot(p);
+ assert.equal(completed.history[0].id,run.id);
+ assert.equal(completed.plans.length,0);
  assert.equal(await p.locator('[data-action=runPlan]').count(),0);
  await act('past');await p.fill('#name','Earlier session');await p.fill('#day','2099-01-01');
  await act('add');await act('pick');await fill('result','7');
@@ -175,6 +190,7 @@ async function testMigration(browser,url){
  await p.locator('#toast:empty').waitFor({state:'attached'});
  await context.setOffline(false);await click('a[href="#workout"]');await click('.tile');await fill('result','17');
  await click('a[href="#history"]');await click('summary');await act('edit');
+ const originalId=(await snapshot(p)).history[0].id;
  await p.fill('#name','Unsaved changes');await act('remove');
  await p.locator('[data-action=discard]').evaluate(button=>button.scrollIntoView({block:'center'}));
  await act('discard');
@@ -186,6 +202,7 @@ async function testMigration(browser,url){
  await click('a[href="#progress"]');await p.selectOption('#exercise',{label:'Test timed'});await p.getByText(/Personal best · 60/).waitFor();
  await click('a[href="#history"]');await act('finish');
  assert.equal(await p.locator('main h2').last().innerText(),'Updated session');
+ assert.equal((await snapshot(p)).history.at(-1).id,originalId);
  await p.getByText('Jan 5, 2019 · 55 min').waitFor();
  assert.equal(await p.locator('main h2').count(),3);
  await click('a[href="#progress"]');await p.getByText(/Personal best · 72/).waitFor();
@@ -225,10 +242,9 @@ async function testMigration(browser,url){
  await p.fill('form input','Corrected hold');await submit();await act('close');
  assert.equal(await p.textContent('main h3'),'Corrected hold');
  await p.reload();
- const snapshot=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('repbook:v2:/')));
- const renamed=await snapshot();
+ const renamed=await snapshot(p);
  const corrected=renamed.custom.find(e=>e.name==='Corrected hold');
- assert.equal(renamed.version,2);
+ assert.equal(renamed.version,3);
  for(const workout of [renamed.history.at(-1),renamed.edit.draft,renamed.active,renamed.plans[0]]){
   assert.equal(workout.items.at(-1).exerciseId,corrected.id);
  }
@@ -249,7 +265,7 @@ async function testMigration(browser,url){
  await p.selectOption('dialog select',{label:'Plank'});await submit();
  await act('deleteExercise');await act('close');
  await p.reload();
- const transferred=await snapshot();
+ const transferred=await snapshot(p);
  assert.equal(transferred.custom.length,0);
  for(const workout of [transferred.history.at(-1),transferred.edit.draft,transferred.active,transferred.plans[0]]){
   assert.equal(workout.items.at(-1).exerciseId,'builtin-024');
@@ -271,12 +287,12 @@ async function testMigration(browser,url){
  await q.fill('#name','Final write');
  await q.evaluate(async()=>{
   const deadline=Date.now()+5000;
-  while(JSON.parse(await repbookStorage.get('repbook:v2:/'))?.active?.name!=='Final write'){
+  while(JSON.parse(await repbookStorage.get('repbook:v3:/'))?.active?.name!=='Final write'){
    if(Date.now()>deadline)throw Error('Queued writes did not complete');
    await new Promise(resolve=>setTimeout(resolve,20));
   }
  });
- assert.equal(await q.evaluate(()=>localStorage.getItem('repbook:v2:/')),null);
+ assert.equal(await q.evaluate(()=>localStorage.getItem('repbook:v3:/')),null);
  await other.setOffline(true);
  await q.reload();
  assert.equal(await q.inputValue('#name'),'Final write');

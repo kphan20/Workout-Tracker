@@ -18,7 +18,7 @@ const ExerciseStore = (() => {
     Leg:['011','012','013','014','015']
   };
   const blank = () => ({weight:'',result:'',rir:'',negative:'0',positive:'0',hold:'0',rest:'',notes:''});
-  const empty = () => ({version:2,unit:'lb',custom:[],history:[],plans:[],active:null});
+  const empty = () => ({version:3,unit:'lb',custom:[],history:[],plans:[],active:null});
   const clean = name => name.trim().replace(/\s+/g,' ');
   const normalize = name => clean(name).toLowerCase();
   const catalog = data => [...builtins,...data.custom];
@@ -90,9 +90,35 @@ const ExerciseStore = (() => {
     }
   }
 
+  function sessionId(data){
+    const id=crypto.randomUUID();
+    check(uuid.test(id)&&!workouts(data).some(w=>w.id===id),'Workout ID collision. Please try again.');
+    return id;
+  }
+  function upgradeSessions(data){
+    if(data.version!==2)return validate(data);
+    for(const w of [...data.history,...data.plans])w.id=crypto.randomUUID();
+    if(data.active){
+      const w=data.active;
+      if(w.source!==undefined){
+        check(Number.isInteger(w.source)&&!!data.plans[w.source]);
+        w.planId=data.plans[w.source].id;
+        delete w.source;
+      }
+      w.id=w.mode==='plan'&&w.planId?w.planId:crypto.randomUUID();
+    }
+    if(data.edit!=null){
+      const edit=data.edit;
+      check(Number.isInteger(edit.index)&&!!data.history[edit.index]);
+      edit.workoutId=edit.draft.id=data.history[edit.index].id;
+      delete edit.index;
+    }
+    data.version=3;
+    return validate(data);
+  }
   function validate(data){
     const units = u => ['lb','kg'].includes(u);
-    check(data.version===2 && units(data.unit) && Array.isArray(data.custom) &&
+    check(data.version===3 && units(data.unit) && Array.isArray(data.custom) &&
       Array.isArray(data.history) && Array.isArray(data.plans));
     const ids=new Set(), names=new Set();
     for(const e of catalog(data)){
@@ -104,10 +130,24 @@ const ExerciseStore = (() => {
       ids.add(e.id);
       names.add(normalize(e.name));
     }
-    if(data.active?.source!==undefined)check(Number.isInteger(data.active.source)&&!!data.plans[data.active.source]);
+    const sessions=new Set();
+    function registerSession(w){
+      check(typeof w.id==='string'&&uuid.test(w.id)&&!sessions.has(w.id),'Invalid or duplicate workout UUID.');
+      sessions.add(w.id);
+    }
+    data.history.forEach(registerSession);
+    data.plans.forEach(registerSession);
+    if(data.active){
+      const w=data.active;
+      check(w.source===undefined);
+      if(w.planId!==undefined)check(data.plans.some(p=>p.id===w.planId),'Missing source plan.');
+      if(w.mode==='plan'&&w.planId)check(w.id===w.planId);
+      else registerSession(w);
+    }
     if(data.edit!=null){
-      check(Number.isInteger(data.edit.index)&&!!data.history[data.edit.index]);
-      check(data.edit.draft.mode==='past'&&data.edit.draft.unit===data.history[data.edit.index].unit);
+      const original=data.history.find(w=>w.id===data.edit.workoutId);
+      check(original&&data.edit.index===undefined&&data.edit.draft.id===original.id,'Invalid workout edit.');
+      check(data.edit.draft.mode==='past'&&data.edit.draft.unit===original.unit);
     }
     const fields=Object.keys(blank());
     function workout(w,kind){
@@ -133,7 +173,7 @@ const ExerciseStore = (() => {
   // Operate on freshly parsed input. Never modify the stored v1 record.
   function decode(raw){
     const data=JSON.parse(raw);
-    if(data.version!==1)return validate(data);
+    if(data.version!==1)return upgradeSessions(data);
     check(Array.isArray(data.custom));
     data.plans ??= [];
     const legacy=data.custom;
@@ -163,8 +203,8 @@ const ExerciseStore = (() => {
       }
     }
     data.version=2;
-    return validate(data);
+    return upgradeSessions(data);
   }
-  return {blank,empty,routines,normalize,catalog,find,usage,writeExercise,remove,transfer,validate,decode};
+  return {blank,empty,routines,normalize,catalog,find,usage,writeExercise,remove,transfer,validate,decode,sessionId};
 })();
 if(typeof module!=='undefined')module.exports=ExerciseStore;

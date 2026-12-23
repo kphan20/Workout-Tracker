@@ -20,24 +20,32 @@ const main = $('main'), modal = $('dialog');
 const esc = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
 const date = (t,opts={month:'short',day:'numeric',year:'numeric'}) => new Date(t).toLocaleDateString('en-US',opts);
 const button = (act,title,cls='',i='') => '<button type="button" class="'+cls+'" data-action="'+act+'" data-i="'+i+'">'+title+'</button>';
-const key=PWA.storageKey('repbook:v2');
-const legacyKey=PWA.storageKey('repbook:v1');
+const key=PWA.storageKey('repbook:v3');
+const legacyKeys=['v2','v1'].map(version=>PWA.storageKey('repbook:'+version));
 let db, exercise, metric='result';
 const storage=window.repbookStorage;
 const {toast,localDay}=PWA;
 let original;
-try {
- original=await storage.get(key);
- if(original!==null)db=store.decode(original);
- else {
+async function readLegacy(){
+ for(const legacyKey of legacyKeys){
   original=await storage.get(legacyKey);
-  db=original===null?store.empty():store.decode(original);
-  if(original!==null){
-   await storage.set(key,JSON.stringify(db));
-   toast('Exercises upgraded. Original backup available in Settings.');
+  if(original!==null)break;
+ }
+ return original;
+}
+try {
+ if(storage.load)db=await storage.load(readLegacy);
+ else {
+  original=await storage.get(key);
+  if(original!==null)db=store.decode(original);
+  else {
+   await readLegacy();
+   db=original===null?store.empty():store.decode(original);
+   if(original!==null)await storage.set(key,JSON.stringify(db));
   }
  }
 } catch(error){
+ if(original==null)await readLegacy().catch(()=>{});
  main.innerHTML='<h2>Unable to open your workouts</h2><p>Your saved data has been left in place. Check device storage and try again.</p>';
  if(original!=null){
   main.insertAdjacentHTML('beforeend',button('recover','Download original data','soft'));
@@ -53,16 +61,34 @@ function warnUnsaved(event){
  event.preventDefault();
  event.returnValue=true;
 }
-function save(data=db){
- const snapshot=JSON.stringify(data);
+let dirty=false;
+let retryFullSave=false;
+function save(data=db,onlyDrafts=false){
+ // Finished sessions and library entries are replaced, never edited in place.
+ // Keep shallow lists for a full retry without cloning history on each keystroke.
+ const snapshot=storage.save?{
+  ...data,history:data.history.slice(),plans:data.plans.slice(),
+  active:structuredClone(data.active),edit:structuredClone(data.edit)
+ }:JSON.stringify(data);
+ dirty=true;
  window.addEventListener('beforeunload',warnUnsaved);
- pending=pending.then(()=>storage.set(key,snapshot)).then(()=>true,()=>{
-  alert('Changes could not be saved. Export a backup in Settings before leaving this page.');
+ pending=pending.then(()=>{
+  if(!storage.save)return storage.set(key,snapshot);
+  return storage.save(snapshot,onlyDrafts&&!retryFullSave);
+ }).then(()=>{
+  retryFullSave=false;
+  return true;
+ },error=>{
+  retryFullSave=true;
+  alert('Changes could not be saved. Export a backup in Settings before leaving this page. '+error.message);
   return false;
  });
  const thisSave=pending;
  thisSave.then(saved=>{
-  if(saved&&pending===thisSave)window.removeEventListener('beforeunload',warnUnsaved);
+  if(saved&&pending===thisSave){
+   dirty=false;
+   window.removeEventListener('beforeunload',warnUnsaved);
+  }
  });
  return thisSave;
 }
@@ -112,7 +138,7 @@ function durationMinutes(w){
  return w.end>w.start?String(Math.max(1,Math.round((w.end-w.start)/60000))):'';
 }
 function datedStart(w){
- const original=w===db.edit?.draft?db.history[db.edit.index]:null;
+ const original=w===db.edit?.draft?db.history.find(entry=>entry.id===db.edit.workoutId):null;
  if(original && w.day===localDay(new Date(original.start)))return original.start;
  return Math.min(Date.now(),+new Date(w.day+'T12:00'));
 }
@@ -124,8 +150,8 @@ function previousWorkout(item,i){
  const current=currentWorkout();
  const editing=current===db.edit?.draft;
  const before=current.mode==='past'?datedStart(current):current.mode==='plan'?Infinity:current.start;
- const previous=db.history.find((w,index)=>
-  (!editing||index!==db.edit.index) && w.start<before &&
+ const previous=db.history.find(w=>
+  (!editing||w.id!==db.edit.workoutId) && w.start<before &&
   w.items.some(entry=>entry.exerciseId===item.exerciseId));
  if(!previous)return '';
  const sets=exerciseSets(previous,item.exerciseId);
@@ -324,11 +350,11 @@ function download(raw,label){
 function settings(){
  show('Settings','<label>Weight unit for new workouts and charts<select id="unit"><option>lb</option><option>kg</option></select></label><p>Existing workouts keep their original units. Data stays in this browser. Export a backup before clearing storage or switching devices.</p>'+button('export','Export backup','soft wide')+'<label>Restore from backup<input id="restore" type="file" accept=".json,application/json"></label>');
  const exportButton=modal.querySelector('[data-action=export]');
- storage.get(legacyKey).then(raw=>{
+ legacyKeys.forEach((legacyKey,i)=>storage.get(legacyKey).then(raw=>{
   if(raw===null||!exportButton.isConnected)return;
-  exportButton.insertAdjacentHTML('afterend',button('legacy','Download pre-migration backup','soft wide'));
-  exportButton.nextElementSibling.onclick=()=>download(raw,'original');
- });
+  exportButton.insertAdjacentHTML('afterend',button('legacy','Download pre-migration backup (v'+(2-i)+')','soft wide'));
+  exportButton.nextElementSibling.onclick=()=>download(raw,'original-v'+(2-i));
+ }).catch(()=>{}));
  $('#unit').value=db.unit;
  $('#unit').onchange=e=>{db.unit=e.target.value;save();render();};
  $('#restore').onchange=async e=>{
@@ -337,20 +363,22 @@ function settings(){
   try {
    const data=store.decode(await file.text());
    if(confirm('Replace all local workouts and exercises with this backup?')){
-    const old=db; db=data;
-    if(!await save()){db=old;return;}
+    modal.inert=true;
+    try{if(!await save(data))return;}
+    finally{modal.inert=false;}
+    db=data;
     modal.close();render();toast('Backup restored');
    }
   }catch{alert('Invalid backup. Check exercise names, IDs and workout references. No changes were made.');}
  };
 }
 async function saveHistoryEdit(w){
- const original=db.history[db.edit.index];
+ const original=db.history.find(entry=>entry.id===db.edit.workoutId);
  const start=datedStart(w);
  const elapsed=w.duration===durationMinutes(original)
   ?original.end-original.start:Number(w.duration||0)*60000;
  const history=db.history.slice();
- history[db.edit.index]={...w,start,end:start+elapsed};
+ history[history.indexOf(original)]={...w,start,end:start+elapsed};
  history.sort((a,b)=>b.start-a.start);
  const previous=db;
  db={...db,history,edit:null};
@@ -378,8 +406,8 @@ function finish(w){
  }
  if(!plan&&!confirm(past?'Save this past workout?':'Finish and save this workout?'))return;
  w.name=w.name.trim()||'Workout';
- if(w.source!==undefined)db.plans.splice(w.source,1);
- delete w.source;
+ if(w.planId!==undefined)db.plans=db.plans.filter(plan=>plan.id!==w.planId);
+ delete w.planId;
  if(plan){
   db.plans.push(w);
   db.plans.sort((a,b)=>a.day.localeCompare(b.day));
@@ -388,10 +416,8 @@ function finish(w){
    w.start=datedStart(w);
    w.end=w.start+Number(w.duration||0)*60000;
   }else w.end=Date.now();
-  const edited=db.edit&&db.history[db.edit.index];
   db.history.unshift(w);
   db.history.sort((a,b)=>b.start-a.start);
-  if(edited)db.edit.index=db.history.indexOf(edited);
  }
  db.active=null;
  save();location.hash=plan?'workout':'history';render();window.scrollTo(0,0);
@@ -402,7 +428,7 @@ main.oninput=({target:t})=>{
   const [i,j]=t.closest('[data-set]').dataset.set.split(':');
   currentWorkout().items[i].sets[j][t.dataset.field]=t.value;
  }else return;
- save();
+ save(db,true);
 };
 main.addEventListener('toggle',({target:t})=>{
  if(!t.isConnected)return;
@@ -442,11 +468,12 @@ document.onclick=event=>{
   }
   case 'export':return download(JSON.stringify(db),'repbook');
   case 'plan':case 'past':
-   db.active={name:'Workout',mode:action,day:localDay(),unit:db.unit,start:Date.now(),items:[]};
+   db.active={id:store.sessionId(db),name:'Workout',mode:action,day:localDay(),unit:db.unit,start:Date.now(),items:[]};
    break;
   case 'runPlan':case 'editPlan':
-   db.active={...JSON.parse(JSON.stringify(db.plans[i])),source:Number(i)};
+   db.active={...structuredClone(db.plans[i]),planId:db.plans[i].id};
    if(action==='runPlan'){
+    db.active.id=store.sessionId(db);
     delete db.active.mode;
     delete db.active.day;
     db.active.start=Date.now();
@@ -457,7 +484,7 @@ document.onclick=event=>{
    if(confirm('Delete this planned workout?'))db.plans.splice(i,1);
    break;
   case 'start':
-   db.active={name:i?i+' day':'Workout',unit:db.unit,start:Date.now(),items:(routines[i]||[]).map(number=>({exerciseId:'builtin-'+number,sets:[blank()]}))};
+   db.active={id:store.sessionId(db),name:i?i+' day':'Workout',unit:db.unit,start:Date.now(),items:(routines[i]||[]).map(number=>({exerciseId:'builtin-'+number,sets:[blank()]}))};
    break;
   case 'addSet':{
    const sets=w.items[i].sets;
@@ -478,7 +505,7 @@ document.onclick=event=>{
    draft.mode='past';
    draft.day=localDay(new Date(original.start));
    draft.duration=durationMinutes(original);
-   db.edit={index:Number(i),draft};
+   db.edit={workoutId:original.id,draft};
    window.scrollTo(0,0);
    break;
   }
@@ -496,7 +523,9 @@ document.onclick=event=>{
  save();render();
 };
 window.onhashchange=()=>{modal.close();render();window.scrollTo(0,0);};
-storage.subscribe?.(key,()=>location.reload());
+const refresh=()=>{if(!dirty)location.reload();};
+if(storage.load)storage.subscribe?.(refresh);
+else storage.subscribe?.(key,refresh);
 $('.icon').innerHTML=icon('settings');
 render();
 })();
