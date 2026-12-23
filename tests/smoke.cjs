@@ -174,12 +174,24 @@ async function testMigration(browser,url){
  }
  await fill('result','12');
  assert.equal(await p.locator('[data-field=result]').first().inputValue(),'8');
- await act('add');await act('createAdd');await p.fill('form input','Test timed');await p.selectOption('form select',{index:1});await click('form button');
+ const submit=()=>click('dialog form button.primary');
+ const musclePanel=role=>p.locator('[data-role="'+role+'Muscles"]');
+ const toggleMuscle=async(role,id)=>{
+  const panel=musclePanel(role);
+  if(!await panel.evaluate(el=>el.open))await panel.locator('summary').click();
+  await panel.locator('[data-muscle="'+id+'"]').click();
+ };
+ await act('add');await act('createAdd');await p.fill('form input','Test timed');await p.selectOption('form select',{index:1});
+ await toggleMuscle('primary','abs');await toggleMuscle('primary','obliques');
+ await toggleMuscle('secondary','obliques');
+ assert.equal(await musclePanel('primary').locator('summary span').innerText(),'Abs');
+ await submit();
  await p.locator('main .card').filter({hasText:'Test timed'}).locator('[data-field=result]').fill('60');
  await p.locator('[data-action=addSet]').last().click();
  assert.equal(await p.locator('[data-field=result]').last().inputValue(),'60');
  await p.locator('[data-action=deleteSet]').last().click();
  await waitForSave(p);await context.setOffline(true);await p.reload();assert.equal(await p.locator('[data-field=notes]').first().inputValue(),'Test <b>');
+ assert.deepEqual(await p.evaluate(()=>MuscleGroups.all),require('../muscle-groups.js').all);
  await act('finish');await click('summary');await p.getByText('60 sec',{exact:false}).first().waitFor();
  await click('a[href="#workout"]');await act('start');await act('add');await act('pick');
  await click('.previous summary');
@@ -223,11 +235,11 @@ async function testMigration(browser,url){
  console.log('Update passed');
  await act('discard');
  const search=name=>p.fill('dialog input[type=search]',name);
- const submit=()=>click('dialog form button');
  await act('library');
  await search('Bench Press');
  assert.equal(await p.locator('[data-action=editExercise]').count(),0);
  await act('info');
+ assert.match(await p.innerText('dialog'),/Primary muscles\s+Chest\s+Secondary muscles\s+Front delts, Triceps/);
  assert.equal(await p.locator('[data-action=deleteExercise]').count(),0);
  await click('dialog [data-action=library]');
  await search('Calf raisse');
@@ -245,11 +257,16 @@ async function testMigration(browser,url){
  await click('details[open] [data-action=edit]');await click('a[href="#workout"]');
  await act('runPlan');await act('add');await search('Test timed');await act('editFromPicker');
  assert(await p.locator('form select').isDisabled());
+ assert.equal(await musclePanel('secondary').locator('summary span').innerText(),'Obliques');
+ await toggleMuscle('primary','glutes');
+ await toggleMuscle('secondary','obliques');
  await p.fill('form input','Corrected hold');await submit();await act('close');
  assert.equal(await p.textContent('main h3'),'Corrected hold');
  await p.reload();
  const renamed=await snapshot(p);
  const corrected=renamed.custom.find(e=>e.name==='Corrected hold');
+ assert.deepEqual(corrected.primaryMuscles,['abs','glutes']);
+ assert.deepEqual(corrected.secondaryMuscles,[]);
  assert.equal(renamed.version,3);
  for(const workout of [renamed.history.at(-1),renamed.edit.draft,renamed.active,renamed.plans[0]]){
   assert.equal(workout.items.at(-1).exerciseId,corrected.id);
@@ -266,6 +283,7 @@ async function testMigration(browser,url){
  assert.equal(await p.locator('dialog option[value="builtin-001"]').count(),0);
  await p.selectOption('dialog select','new');await p.fill('dialog form input','Fresh hold');await submit();
  await act('deleteExercise');await search('Fresh hold');await act('editFromPicker');
+ assert.equal(await musclePanel('primary').locator('summary span').innerText(),'Abs, Glutes');
  assert.equal(await p.locator('[data-action=deleteExercise]').count(),0);
  await act('transferExercise');
  await p.selectOption('dialog select',{label:'Plank'});await submit();

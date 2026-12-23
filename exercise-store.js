@@ -1,17 +1,42 @@
 'use strict';
 
 const ExerciseStore = (() => {
-  // These IDs are permanent. Changing the order or label must not change an ID.
+  const muscles=typeof module==='undefined'?MuscleGroups:require('./muscle-groups.js');
+  // IDs are permanent. Muscle assignments are defaults for the usual variation.
   const builtins = [
-    ['001','Bench Press'], ['002','Overhead Press'], ['003','Incline Dumbbell Press'],
-    ['004','Lateral Raise'], ['005','Triceps Pushdown'], ['006','Pull-up'],
-    ['007','Barbell Row'], ['008','Lat Pulldown'], ['009','Face Pull'], ['010','Biceps Curl'],
-    ['011','Squat'], ['012','Romanian Deadlift'], ['013','Leg Press'], ['014','Leg Curl'],
-    ['015','Calf Raise'], ['016','Deadlift'], ['017','Push-up'], ['018','Dip'],
-    ['019','Lunge'], ['020','Hip Thrust'], ['021','Crunch'], ['022','Dumbbell Row'],
-    ['023','Hammer Curl'], ['024','Plank',true], ['025','Side Plank',true],
-    ['026','Wall Sit',true], ['027','Dead Hang',true], ['028','Running',true], ['029','Cycling',true]
-  ].map(([number,name,time=false]) => Object.freeze({id:'builtin-'+number,name,time,archived:false}));
+    ['001','Bench Press',['chest'],['front-delts','triceps']],
+    ['002','Overhead Press',['front-delts','side-delts'],['triceps','traps']],
+    ['003','Incline Dumbbell Press',['chest','front-delts'],['triceps']],
+    ['004','Lateral Raise',['side-delts'],['traps']],
+    ['005','Triceps Pushdown',['triceps'],[]],
+    ['006','Pull-up',['lats'],['biceps','forearms','rhomboids']],
+    ['007','Barbell Row',['lats','rhomboids','traps'],['biceps','rear-delts','lower-back']],
+    ['008','Lat Pulldown',['lats'],['biceps','rhomboids','forearms']],
+    ['009','Face Pull',['rear-delts','rotator-cuff'],['traps','rhomboids']],
+    ['010','Biceps Curl',['biceps'],['forearms']],
+    ['011','Squat',['quads','glutes'],['hip-adductors','lower-back','abs']],
+    ['012','Romanian Deadlift',['hamstrings','glutes'],['lower-back','forearms']],
+    ['013','Leg Press',['quads','glutes'],['hip-adductors']],
+    ['014','Leg Curl',['hamstrings'],['calves']],
+    ['015','Calf Raise',['calves'],[]],
+    ['016','Deadlift',['glutes','hamstrings','lower-back'],['quads','traps','forearms']],
+    ['017','Push-up',['chest'],['triceps','front-delts','serratus','abs']],
+    ['018','Dip',['chest','triceps'],['front-delts']],
+    ['019','Lunge',['quads','glutes'],['hamstrings','hip-adductors','hip-abductors']],
+    ['020','Hip Thrust',['glutes'],['hamstrings','hip-adductors']],
+    ['021','Crunch',['abs'],['obliques']],
+    ['022','Dumbbell Row',['lats','rhomboids'],['biceps','rear-delts','traps']],
+    ['023','Hammer Curl',['biceps','forearms'],[]],
+    ['024','Plank',['abs','obliques'],['glutes','serratus'],true],
+    ['025','Side Plank',['obliques'],['abs','hip-abductors','serratus'],true],
+    ['026','Wall Sit',['quads'],['glutes','calves'],true],
+    ['027','Dead Hang',['forearms'],[],true],
+    ['028','Running',['quads','hamstrings','glutes','calves'],['hip-flexors','tibialis-anterior','hip-abductors'],true],
+    ['029','Cycling',['quads','glutes'],['hamstrings','calves','hip-flexors'],true]
+  ].map(([number,name,primary,secondary,time=false]) => Object.freeze({
+    id:'builtin-'+number,name,time,archived:false,
+    primaryMuscles:Object.freeze(primary),secondaryMuscles:Object.freeze(secondary)
+  }));
   const routines = {
     Push:['001','002','003','004','005'],
     Pull:['006','007','008','009','010'],
@@ -46,20 +71,33 @@ const ExerciseStore = (() => {
     check(entry,'Choose a custom exercise.');
     return entry;
   }
-  function writeExercise(data,{id,name,time}){
+  function validateMuscles({primaryMuscles=[],secondaryMuscles=[]}){
+    check(Array.isArray(primaryMuscles)&&Array.isArray(secondaryMuscles),'Invalid muscle groups.');
+    const groups=[...primaryMuscles,...secondaryMuscles];
+    check(groups.every(muscles.has),'Unknown muscle group.');
+    check(new Set(groups).size===groups.length,'Choose each muscle group only once.');
+  }
+  function writeExercise(data,{id,name,time,primaryMuscles,secondaryMuscles}){
     name=clean(name);
     check(name && name.length<=80,'Enter a name of 1 to 80 characters.');
     check(typeof time==='boolean');
     const duplicate=catalog(data).find(e=>e.id!==id && normalize(e.name)===normalize(name));
     check(!duplicate,duplicate?.archived?'That name is archived. Restore it from the exercise library.':'That exercise name is already in use.');
-    if(id!==undefined){
-      const entry=custom(data,id);
-      check(entry.time===time || !usage(data,id).locked,'Recorded results require the original tracking type.');
-      return Object.assign(entry,{name,time});
+    const existing=id===undefined?null:custom(data,id);
+    const updates={name,time};
+    validateMuscles({
+      primaryMuscles:primaryMuscles===undefined?existing?.primaryMuscles:primaryMuscles,
+      secondaryMuscles:secondaryMuscles===undefined?existing?.secondaryMuscles:secondaryMuscles
+    });
+    if(primaryMuscles!==undefined)updates.primaryMuscles=primaryMuscles.slice();
+    if(secondaryMuscles!==undefined)updates.secondaryMuscles=secondaryMuscles.slice();
+    if(existing){
+      check(existing.time===time || !usage(data,id).locked,'Recorded results require the original tracking type.');
+      return Object.assign(existing,updates);
     }
     const newId=crypto.randomUUID();
     check(uuid.test(newId) && !find(data,newId),'Exercise ID collision. Please try again.');
-    const entry={id:newId,name,time,archived:false};
+    const entry={id:newId,...updates,archived:false};
     data.custom.push(entry);
     return entry;
   }
@@ -122,6 +160,7 @@ const ExerciseStore = (() => {
       Array.isArray(data.history) && Array.isArray(data.plans));
     const ids=new Set(), names=new Set();
     for(const e of catalog(data)){
+      validateMuscles(e);
       check(typeof e.name==='string' && clean(e.name) && e.name.length<=80 &&
         typeof e.time==='boolean' && typeof e.archived==='boolean');
       check(builtins.includes(e) || (typeof e.id==='string' && uuid.test(e.id)),'Invalid exercise UUID.');

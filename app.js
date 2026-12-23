@@ -288,6 +288,50 @@ function usageText(stats){
  return [[stats.history,'workout'],[stats.plans,'plan'],[stats.drafts,'draft'],[stats.sets,'set']]
   .filter(([count])=>count).map(([count,label])=>count+' '+label+(count===1?'':'s')).join(' · ');
 }
+const muscleRoles={primaryMuscles:'Primary muscles',secondaryMuscles:'Secondary muscles'};
+const muscleNames=ids=>ids.map(id=>MuscleGroups.find(id).name).join(', ');
+function muscleInfo(entry){
+ return Object.entries(muscleRoles).map(([key,label])=>
+  '<div><small>'+label+'</small><div>'+esc(muscleNames(entry[key])||'None')+'</div></div>'
+ ).join('');
+}
+function musclePicker(form,entry){
+ const container=form.querySelector('.muscle-picker');
+ const roles=Object.keys(muscleRoles);
+ const selected=Object.fromEntries(roles.map(key=>[key,new Set(entry?.[key])]));
+ const regions=new Map();
+ for(const group of MuscleGroups.all){
+  if(!regions.has(group.region))regions.set(group.region,[]);
+  regions.get(group.region).push(group);
+ }
+ container.innerHTML=roles.map(key=>
+  '<details name="muscles" data-role="'+key+'"><summary>'+muscleRoles[key]+'<span></span></summary>'+
+  [...regions].map(([region,groups])=>'<fieldset><legend>'+esc(region)+'</legend><div>'+
+   groups.map(group=>'<button type="button" data-muscle="'+group.id+'">'+esc(group.name)+'</button>').join('')+
+  '</div></fieldset>').join('')+'</details>'
+ ).join('');
+ function refresh(){
+  for(const panel of container.querySelectorAll('details')){
+   const ids=selected[panel.dataset.role];
+   panel.querySelector('summary span').textContent=muscleNames([...ids])||'Optional';
+   for(const chip of panel.querySelectorAll('button')){
+    chip.setAttribute('aria-pressed',String(ids.has(chip.dataset.muscle)));
+   }
+  }
+ }
+ container.onclick=event=>{
+  const chip=event.target.closest('[data-muscle]');
+  if(!chip)return;
+  const id=chip.dataset.muscle;
+  const current=selected[chip.closest('details').dataset.role];
+  const remove=current.has(id);
+  for(const ids of Object.values(selected))ids.delete(id);
+  if(!remove)current.add(id);
+  refresh();
+ };
+ refresh();
+ return ()=>Object.fromEntries(roles.map(key=>[key,[...selected[key]]]));
+}
 function transferForm(add,source,query){
  const targets=library().filter(e=>e.id!==source.id&&e.time===source.time);
  const counts=usageText(store.usage(db,source.id));
@@ -296,12 +340,15 @@ function transferForm(add,source,query){
   '<form><label>Transfer to<select required><option value="">Choose an exercise</option><option value="new">Create a new exercise…</option>'+
   targets.map(e=>'<option value="'+e.id+'">'+esc(e.name)+'</option>').join('')+
   '</select></label><label style="display:none">New exercise name<input maxlength="80" disabled required></label>'+
+  '<div class="muscle-picker" hidden></div>'+
   '<p>Only active exercises with the same tracking type are shown. Sets in the same workout will be combined. The original exercise will remain in the library.</p>'+
   '<button class="primary wide">Transfer data</button></form>'+button('cancelTransfer','Cancel','wide'));
  const form=modal.querySelector('form');
  const select=form.querySelector('select'),input=form.querySelector('input');
+ const groups=musclePicker(form,source);
  select.onchange=()=>{
   input.disabled=select.value!=='new';
+  form.querySelector('.muscle-picker').hidden=input.disabled;
   input.parentElement.style.display=input.disabled?'none':'block';
  };
  modal.querySelector('[data-action=cancelTransfer]').onclick=()=>exerciseForm(add,source,query);
@@ -309,7 +356,7 @@ function transferForm(add,source,query){
   event.preventDefault();
   commitLibrary(next=>{
    const target=select.value==='new'
-    ?store.writeExercise(next,{name:input.value,time:source.time})
+    ?store.writeExercise(next,{name:input.value,time:source.time,...groups()})
     :store.find(next,select.value);
    if(!confirm('Transfer all data from “'+source.name+'” to “'+target.name+'”?\n'+counts+'\nThis cannot be undone.'))return false;
    store.transfer(next,source.id,target.id);
@@ -329,11 +376,13 @@ function exerciseForm(add,entry=null,query=modal.querySelector('input').value){
   '<form><label>Name<input required maxlength="80" value="'+esc(entry?.name??query)+'"></label>'+
   '<label>Track by<select '+(stats?.locked?'disabled':'')+'><option>Reps</option><option '+(entry?.time?'selected':'')+'>Time (seconds)</option></select></label>'+
   (stats?.locked?'<p>Tracking is locked because reps or time have been entered.</p>':'')+
+  '<div class="muscle-picker"></div>'+
   '<button class="primary wide">'+(entry?'Save changes':add?'Create and add':'Create exercise')+'</button></form>'+
   (entry?button('archiveExercise',archived?'Restore exercise':'Archive exercise','soft wide')+
    (stats.used?'<p>'+usageText(stats)+'<br>Transfer these records before deleting this exercise.</p>'+button('transferExercise','Transfer data','soft wide'):button('deleteExercise','Delete exercise','danger wide')):'')+
   button('backToPicker','Cancel','wide'));
  const form=modal.querySelector('form');
+ const groups=musclePicker(form,entry);
  modal.querySelector('[data-action=backToPicker]').onclick=()=>picker(add,query,archived);
  if(entry){
   modal.querySelector('[data-action=archiveExercise]').onclick=()=>commitLibrary(next=>{
@@ -351,7 +400,7 @@ function exerciseForm(add,entry=null,query=modal.querySelector('input').value){
   event.preventDefault();
   const name=form.querySelector('input').value;
   const time=stats?.locked?entry.time:!!form.querySelector('select').selectedIndex;
-  commitLibrary(next=>store.writeExercise(next,{id:entry?.id,name,time}),created=>{
+  commitLibrary(next=>store.writeExercise(next,{id:entry?.id,name,time,...groups()}),created=>{
    if(!entry&&add)appendExercise(created);
    else picker(add,'',archived);
   });
@@ -491,7 +540,7 @@ document.onclick=event=>{
   case 'pick':return appendExercise(store.find(db,i));
   case 'info':{
    const e=store.find(db,i);
-   return show(e.name,'<p>Tracked by '+(e.time?'time in seconds':'reps')+' and optional weight.</p>'+button('library','Back to library','soft wide'));
+   return show(e.name,'<p>Tracked by '+(e.time?'time in seconds':'reps')+' and optional weight.</p>'+muscleInfo(e)+button('library','Back to library','soft wide'));
   }
   case 'export':return download(JSON.stringify(db),'repbook');
   case 'plan':case 'past':

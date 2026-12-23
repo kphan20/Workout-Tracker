@@ -1,12 +1,62 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const store = require('../exercise-store.js');
+const muscles = require('../muscle-groups.js');
+
+test('muscle groups have unique permanent IDs and immutable display metadata',()=>{
+ const ids=new Set(),names=new Set();
+ assert(Object.isFrozen(muscles.all));
+ for(const group of muscles.all){
+  assert(Object.isFrozen(group));
+  assert.match(group.id,/^[a-z]+(-[a-z]+)*$/);
+  assert(group.region.trim()&&group.name.trim());
+  assert(!ids.has(group.id)&&!names.has(store.normalize(group.name)));
+  ids.add(group.id);
+  names.add(store.normalize(group.name));
+  assert(muscles.has(group.id));
+  assert.equal(muscles.find(group.id),group);
+ }
+ for(const id of ['chest','lats','front-delts','triceps','abs','quads'])assert(muscles.has(id));
+ assert.equal(muscles.find('missing'),undefined);
+ assert.equal(muscles.has('constructor'),false);
+});
 
 const add=(db,name,time=false)=>store.writeExercise(db,{name,time});
 const set=notes=>({...store.blank(),notes,result:'8',rir:'1',weight:'22.5',rest:'90',negative:'3'});
 const workout=items=>({id:crypto.randomUUID(),name:'Upper',unit:'kg',start:100,end:200,items});
 const oldItem=(name,time=false)=>({name,time,sets:[set(name)]});
 const decode=data=>store.decode(JSON.stringify(data));
+
+test('all built-ins have valid immutable targets and retain their tracking types',()=>{
+ const db=store.empty();
+ const entries=store.catalog(db);
+ assert.equal(entries.length,29);
+ store.validate(db);
+ for(const e of entries){
+  assert(e.primaryMuscles.length);
+  assert(Object.isFrozen(e.primaryMuscles)&&Object.isFrozen(e.secondaryMuscles));
+ }
+ assert.deepEqual(entries.filter(e=>e.time).map(e=>e.name),['Plank','Side Plank','Wall Sit','Dead Hang','Running','Cycling']);
+ assert.deepEqual(store.find(db,'builtin-001').primaryMuscles,['chest']);
+});
+
+test('custom targets survive edits and backups and reject invalid or overlapping groups',()=>{
+ const db=store.empty();
+ const original={name:'Floor press',time:false,primaryMuscles:['chest'],secondaryMuscles:['triceps','front-delts']};
+ const entry=store.writeExercise(db,original);
+ original.primaryMuscles.length=0;
+ store.writeExercise(db,{id:entry.id,name:'Floor Press',time:false});
+ assert.deepEqual(entry.primaryMuscles,['chest']);
+ assert.deepEqual(decode(db),db);
+ for(const primaryMuscles of [['triceps'],['abs','abs'],['unknown'],null,'chest']){
+  const invalid={...entry,primaryMuscles};
+  assert.throws(()=>store.writeExercise(db,invalid),/muscle/i);
+  assert.throws(()=>decode({...db,custom:[invalid]}),/muscle/i);
+ }
+ assert.deepEqual(entry.primaryMuscles,['chest']);
+ store.writeExercise(db,{...entry,primaryMuscles:[],secondaryMuscles:[]});
+ assert.deepEqual(decode(db).custom[0].secondaryMuscles,[]);
+});
 
 test('legacy names resolve exactly across all records, including deleted entries and normalization conflicts',()=>{
  const history=workout([oldItem('Bench Press'),oldItem('Cable Row'),oldItem('Cable  Row'),oldItem('Removed',true)]);

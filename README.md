@@ -95,6 +95,14 @@ In **Exercise library**, tap a custom exercise. During a workout, choose **Add e
 - **Transfer data** moves every reference to another active exercise of the same tracking type, or to a new exercise. Review the counts before confirming. They include draft copies as well as saved sessions. When the two exercises occur in one session their sets are combined in the original order. Export a backup first if you might need to undo this.
 - **Delete exercise** appears only for custom exercises with no references in history, plans, active sessions or history edits. Transferring keeps the source entry until you decide to delete it. Deletion releases its name.
 
+## Muscle group definitions
+
+Open **Exercise library** and select a built-in exercise to see its typical primary and secondary muscles. These are defaults for common variations. For a different emphasis, create a custom variation with a distinct name.
+
+When creating or editing a custom exercise, expand **Primary muscles** or **Secondary muscles**. Tap a muscle to select it, tap again to remove it, or select it in the other list to move it. Both lists are optional. Exercises from older backups start unassigned. Editing these labels changes the exercise definition for all sessions without modifying the sets. When transferring to a new exercise, the form starts with the source exercise's selections.
+
+The offline catalog in `muscle-groups.js` exposes `MuscleGroups.all` for display, `MuscleGroups.find('front-delts')` for lookup and `MuscleGroups.has(id)` for validation. Each group has a permanent ID, a display name and a region. Use IDs for exercise references. Names and regions can change without breaking those references. The catalog ships with the app and requires no database or backup changes.
+
 ## Database upgrade
 
 The synthetic backups in `tests/fixtures` document the historical formats. Keep them frozen when the current model changes. Version 1 uses exercise names and includes a deleted exercise. Version 2 uses exercise IDs and array indexes for plan and history drafts. The browser suite loads each file in an isolated profile, checks migration and reloads offline. Run `node tests/frozen.cjs https://kphan20.github.io/Workout-Tracker/` to repeat those checks against Pages with Playwright and Chrome. The fixtures stay out of the published site.
