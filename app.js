@@ -1,6 +1,7 @@
 'use strict';
 (async function startRepbook(){
 const paths = {
+ up:'M5 14l7-7 7 7',down:'M5 10l7 7 7-7',
  workout:'M3 8l5-5m-7 3 7 7M5 2l7 7m0 6 7 7m-3-11 7 7m-7 3 5-5M8 8l8 8',
  history:'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2',
  progress:'M3 20h18M5 16v-5m6 5V4m6 12V8',
@@ -161,9 +162,28 @@ function previousWorkout(item,i){
   '<summary>Previous workout · '+date(previous.start)+'</summary>'+
   '<p>'+esc(previous.name)+'</p>'+setSummary({exerciseId:item.exerciseId,sets},previous.unit)+'</details>';
 }
-function editor(item,i){
+function orderControls(name,i,count){
+ if(count<2)return '';
+ const move=(direction,disabled)=>'<button type="button" class="icon" data-action="'+direction+'" data-i="'+i+
+  '" aria-label="Move '+esc(name)+' '+direction+'" '+(disabled?'disabled':'')+'>'+icon(direction)+'</button>';
+ return '<div class="order">'+move('up',i===0)+move('down',i===count-1)+'</div>';
+}
+function moveExercise(items,from,direction){
+ const to=from+(direction==='up'?-1:1);
+ if(!items[from]||!items[to])return;
+ [items[from],items[to]]=[items[to],items[from]];
+ save(db,true);
+ render();
+ const card=main.querySelector('[data-exercise-index="'+to+'"]');
+ const control=card.querySelector('[data-action="'+direction+'"]:enabled')||card.querySelector('.order button:enabled');
+ control.focus({preventScroll:true});
+ control.scrollIntoView({block:'center'});
+ toast('Exercise '+(to+1)+' of '+items.length);
+}
+function editor(item,i,items){
  const e=store.find(db,item.exerciseId);
- return '<section class="card"><div class="row"><h3>'+esc(e.name)+'</h3><button class="icon" aria-label="Remove exercise" data-action="remove" data-i="'+i+'">'+icon('close')+'</button></div>'+
+ return '<section class="card" data-exercise-index="'+i+'"><div class="row exercise-heading"><h3>'+esc(e.name)+'</h3>'+
+ orderControls(e.name,i,items.length)+'<button class="icon" aria-label="Remove exercise" data-action="remove" data-i="'+i+'">'+icon('close')+'</button></div>'+
  previousWorkout(item,i)+item.sets.map((s,j)=>{
   const field=(k,label)=>'<label>'+label+'<input type="number" min="'+(k==='result'?(e.time?'0.001':'1'):'0')+'" step="'+(k==='result'&&!e.time?'1':'any')+'" inputmode="'+(k==='result'&&!e.time?'numeric':'decimal')+'" placeholder="–" data-field="'+k+'" value="'+esc(s[k])+'" '+(k==='result'&&currentWorkout().mode!=='plan'?'required':'')+'></label>';
   return '<div data-set="'+i+':'+j+'"><div class="row"><b>Set '+(j+1)+'</b>'+button('deleteSet','Remove','',''+i+':'+j)+'</div><div class="fields">'+field('weight','Weight ('+currentWorkout().unit+')')+field('result',e.time?'Time (sec)':'Reps')+field('rir','RIR')+'</div>'+
@@ -505,6 +525,7 @@ document.onclick=event=>{
    else if(confirm('Remove this set?'))sets.splice(j,1);
    break;
   }
+  case 'up':case 'down':return moveExercise(w.items,Number(i),action);
   case 'remove':if(confirm('Remove this exercise and its sets?'))w.items.splice(i,1);break;
   case 'edit':{
    const original=db.history[i];

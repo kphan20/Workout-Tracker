@@ -109,6 +109,8 @@ Run `node --test tests/exercises.test.cjs` for migration, identity, validation a
 
 ## Past and planned workouts
 
+When a workout has multiple exercises, tap the up or down arrow beside an exercise to move it with all its sets and notes. This works in plans, active workouts, past entries and history edits. Changing the order while running a plan leaves the saved plan intact until you finish. Canceling a history edit preserves the original order.
+
 Choose **Log past workout** to enter a session for today or a previous date. Duration is optional. Older sessions are placed at local noon on the chosen date and appear in chronological order on charts.
 
 Choose **Plan workout** to schedule a single session for today or later. Add exercises and any target values. Save the plan to see it on the Workout screen. Expand it to edit or delete it. Starting a plan copies the targets into the workout so you can adjust them to match what you did. Discarding that session preserves the plan. Finishing it removes the plan and records the actual session in history.

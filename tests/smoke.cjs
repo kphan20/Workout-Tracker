@@ -83,6 +83,7 @@ async function testMigration(browser,url){
  await testMigration(browser,url);
  await require('./frozen.cjs')(browser,url);
  await require('./database.cjs')(browser,url,snapshot);
+ await require('./reorder.cjs')(browser,url,snapshot,waitForSave);
  const evening=await browser.newContext({timezoneId:'America/New_York'});
  const local=await evening.newPage();
  await local.clock.setFixedTime(new Date('2027-01-01T02:00:00Z'));

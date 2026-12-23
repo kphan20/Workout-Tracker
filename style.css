@@ -11,6 +11,11 @@
 .today{color:#121515;background:var(--accent)}
 .done{box-shadow:inset 0 0 0 2px var(--ink)}
 .fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.exercise-heading{gap:6px}
+.exercise-heading h3{flex:1;min-width:0}
+.order{display:flex;flex:none;background:#282e2d;color:var(--accent);border-radius:13px}
+.order .icon{width:44px;min-height:44px}
+.order button:disabled{opacity:.28;cursor:default}
 .note{white-space:pre-wrap;overflow-wrap:anywhere}
 .previous{background:#151919;border:1px solid var(--line);border-radius:12px;padding:0 13px;margin-bottom:8px}
 .previous summary{color:var(--accent);padding:12px 0;font-weight:600;margin:0}
