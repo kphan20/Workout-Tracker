@@ -23,7 +23,7 @@ module.exports=async function testProgress(browser,url){
   data.history[0].items.push(item(bench,4,'18'),item(custom.id,12),item(custom.id,10),item('builtin-024',30));
   data.history[8].items.push(item('builtin-011',9));
   data.edit=null;
-  await page.addInitScript(raw=>localStorage.setItem('repbook:v2:/',raw),JSON.stringify(data));
+  await page.addInitScript(raw=>localStorage.setItem('repbook:v2:'+location.pathname,raw),JSON.stringify(data));
   await page.goto(url+'#progress');
   await page.selectOption('#exercise',bench);
   for(const [period,count] of [['all',9],['year',8],['ytd',6],['month',4],['week',2]]){

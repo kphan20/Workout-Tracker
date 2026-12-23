@@ -1,10 +1,7 @@
-const live=process.argv.includes('--live');
+const assert=require('node:assert/strict');
 let version=0, custom=false;
-const server=live?null:require('node:http').createServer((req,res)=>{
- const file=req.url.slice(1)||'index.html';
- if(!/^(?:framework\/)?[\w.-]+\.(js|css|png|html|webmanifest|svg)$/.test(file)||!require('fs').existsSync(file)){res.writeHead(404);return res.end()}
- res.setHeader('Content-Type',({'js':'text/javascript','css':'text/css','html':'text/html','svg':'image/svg+xml','png':'image/png','webmanifest':'application/manifest+json'})[file.split('.').pop()]||'text/plain');
- if(custom&&file==='pwa.config.js')return res.end(`
+function transform(file,data){
+ if(custom&&file==='pwa.config.js')return `
    const backend=PWA.storage.indexedDB('custom');
    window.repbookStorage={
      get:key=>backend.get(key),
@@ -15,19 +12,17 @@ const server=live?null:require('node:http').createServer((req,res)=>{
      remove:key=>backend.remove(key)
    };
    PWA.install();
- `);
- if(custom&&file==='sw.js')return res.end(`
+ `;
+ if(custom&&file==='sw.js')return `
    importScripts('./pwa-release.js','./framework/pwa-worker.js');
    PWAWorker.initialize({...self.PWA_RELEASE, strategy:'network-first',
      handleFetch(request,fallback){
        return request.url.endsWith('/probe')?new Response('custom worker'):fallback();
      }
    });
- `);
- const data=require('fs').readFileSync(file);
- res.end(file==='pwa-release.js'&&version?data.toString().replace(/"version": "[a-f0-9]+"/, '"version": "test-update"'):data);
-}).listen(0,'127.0.0.1');
-const {chromium}=require('playwright'),assert=require('node:assert/strict');
+ `;
+ if(file==='pwa-release.js'&&version)return data.toString().replace(/"version": "[a-f0-9]+"/, '"version": "test-update"');
+}
 async function waitForSave(page){
  await page.locator('main[aria-busy=true]').waitFor({state:'detached'});
 }
@@ -78,25 +73,13 @@ async function testMigration(browser,url){
  await context.close();
  console.log('Migration, failed storage, pre-migration backup and rejected restore passed');
 }
-(async()=>{
- const browser=await chromium.launch({channel:'chrome'});
- try{
- const url=live?'https://kphan20.github.io/Workout-Tracker/':'http://127.0.0.1:'+server.address().port+'/';
- if(live){
-  const page=await browser.newPage();
-  const response=await page.goto(url+'pwa-release.js');
-  assert(response.ok(),'Could not fetch the published release');
-  const version=(await response.text()).match(/"version":\s*"([a-f0-9]+)"/)?.[1];
-  assert(version,'Missing release version');
-  console.log('Testing published Repbook',url,version);
-  await page.close();
- }
+async function run(browser,url,live){
  await testMigration(browser,url);
  await require('./frozen.cjs')(browser,url);
  await require('./database.cjs')(browser,url,snapshot);
  await require('./reorder.cjs')(browser,url,snapshot,waitForSave);
- if(live)return;
  await require('./progress.cjs')(browser,url);
+ if(live)return;
  const evening=await browser.newContext({timezoneId:'America/New_York'});
  const local=await evening.newPage();
  await local.clock.setFixedTime(new Date('2027-01-01T02:00:00Z'));
@@ -335,5 +318,7 @@ async function testMigration(browser,url){
  assert.equal(await q.inputValue('#name'),'Final write');
  assert.deepEqual(errors,[]);
  console.log('Custom async adapter and worker override passed offline');
- }finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>server?.close())
+}
+import('../framework/scripts/browser.mjs')
+ .then(({runBrowser})=>runBrowser({scope:'/',transform,run}))
+ .catch(error=>{console.error(error);process.exitCode=1;});

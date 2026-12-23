@@ -15,10 +15,15 @@ Run `npm ci` once per checkout and again when the lockfile changes. It installs 
 
 | Command | What it does |
 | --- | --- |
+| `npm run build` | Generates and checks the offline manifest. |
+| `npm run dev` | Builds and serves the app at [127.0.0.1:8000](http://127.0.0.1:8000/). Set `PORT` to change ports. |
+| `npm run test:framework` | Runs shared framework tests and verifies mobile layout and offline reloads. |
+| `npm run test:app` | Runs Repbook's app, automation and browser tests. |
 | `npm test` | Generates and checks the offline manifest, runs the tracker and framework tests, then starts a temporary local server for Chrome. Covers migrations, storage, offline updates, logging, reordering and progress. |
 | `npm run deploy -- --dry-run` | Previews the push of the current commit to `origin/main` without publishing. Uncommitted files are excluded. |
 | `npm run deploy` | Pushes the current commit from the checked-out branch to `origin/main`. A new commit there triggers the Pages workflow. |
-| `npm run test:live` | Prints the published cache version and checks the [live site](https://kphan20.github.io/Workout-Tracker/) in disposable Chrome profiles. Tests frozen and generated migrations, rollback, restore, offline reloads and reordering using synthetic data. |
+| `npm run test:live` | Prints the cache version and tests the [live site](https://kphan20.github.io/Workout-Tracker/) in disposable Chrome profiles. Covers migrations, rollback, restore, offline reloads, reordering and Progress. The URL comes from the GitHub origin unless you set `PWA_LIVE_URL`. |
+| `npm run setup:github -- OWNER/REPO --publish` | One-time repository setup and publication. Requires GitHub CLI and administrator access. |
 
 ### Publishing a change
 
@@ -27,7 +32,7 @@ Run `npm ci` once per checkout and again when the lockfile changes. It installs 
 3. Wait for both jobs in [Publish Repbook](https://github.com/kphan20/Workout-Tracker/actions/workflows/pages.yml) to succeed. The deploy command returns after the Git push. GitHub Actions runs `npm test` before publishing. An up-to-date push does not trigger a build.
 4. Run `npm run test:live`. It tests the version currently served, which may differ from your checkout. Compare its printed version with the version in your generated `pwa-release.js` when verifying a specific release.
 
-For a manual local preview, run `node framework/kit.mjs sync`, then `python -m http.server 8000` and visit [localhost](http://localhost:8000/).
+Restart `npm run dev` after editing offline assets to regenerate the release and refresh the file list. The existing kit sync and check commands, `node tests/smoke.cjs`, `node tests/smoke.cjs --live` and `node scripts/deploy.mjs` remain available.
 
 ## Semi-automatic updates with GitHub Actions
 
@@ -49,6 +54,8 @@ git submodule sync -- framework
 ```
 
 The tracker already points to `https://github.com/kphan20/Workout-Tracker.git`. Change that origin before pushing if you use another URL. The final sync applies the framework URL from .gitmodules to the local checkout. For a different framework repository, update .gitmodules, both workflow checkout targets and the comparison link in .github/scripts/framework-update.mjs.
+
+After pushing both workflows to main, you can automate the GitHub settings with `npm run setup:github -- OWNER/REPO --publish`. Use the exact app repository name. This authorizes Actions to create and approve PRs, switches Pages to Actions, sets PAGES_ENABLED and requests a deployment. The manual settings below remain available. Repbook is already configured.
 
 ### Reviewing updates
 
@@ -86,7 +93,7 @@ npm test
 git add framework
 ```
 
-To start another project, run `node ../pwa-framework/kit.mjs create ../my-notes`. The starter is copied only once. See [framework documentation](framework/README.md) for details.
+To start another project, run `npm run create -- ../my-notes` from the standalone framework checkout. The starter is copied once. Shared command implementations update through the framework pin. See [framework documentation](framework/README.md) for details.
 
 ## Overrides
 

@@ -5,9 +5,14 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node framework/kit.mjs sync && node framework/kit.mjs check && node --test tests/framework-update.test.mjs tests/exercises.test.cjs tests/release.test.mjs framework/local-day.test.cjs framework/storage.test.cjs && node tests/smoke.cjs",
-    "deploy": "node scripts/deploy.mjs",
-    "test:live": "node tests/smoke.cjs --live"
+    "build": "node framework/kit.mjs sync && node framework/kit.mjs check",
+    "dev": "node framework/scripts/dev.mjs",
+    "test": "node framework/scripts/test.mjs",
+    "test:framework": "node framework/scripts/test.mjs framework",
+    "test:app": "node framework/scripts/test.mjs app",
+    "test:live": "node framework/scripts/test.mjs live",
+    "deploy": "node framework/scripts/deploy.mjs",
+    "setup:github": "node framework/starter/.github/scripts/setup-github.mjs"
   },
   "devDependencies": {
     "playwright": "1.56.1"
