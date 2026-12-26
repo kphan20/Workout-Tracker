@@ -1,4 +1,5 @@
 const assert=require('node:assert/strict');
+const {blank}=require('../exercise-store.js');
 
 module.exports=async function testReorder(browser,url,snapshot,waitForSave){
  const context=await browser.newContext({viewport:{width:320,height:760},hasTouch:true});
@@ -57,6 +58,30 @@ module.exports=async function testReorder(browser,url,snapshot,waitForSave){
   const history=(await snapshot(page)).history;
   assert.equal(history[0].id,running.active.id);
   assert.deepEqual(history[0].items,[plank,incline,bench]);
+  await page.locator('main summary').first().tap();
+  await action('template');
+  await cards.first().waitFor();
+  const {active}=await snapshot(page);
+  assert.notEqual(active.id,history[0].id);
+  assert.deepEqual(active.items,history[0].items.map(({exerciseId})=>({exerciseId,sets:[blank()]})));
+  await page.reload();
+  await cards.first().waitFor();
+  assert.deepEqual((await snapshot(page)).active,active);
+  await page.locator('nav a[href="#history"]').tap();
+  await page.locator('main summary').first().tap();
+  await action('template');
+  assert.deepEqual((await snapshot(page)).active,active);
+  await page.locator('nav a[href="#workout"]').tap();
+  for(const field of await cards.locator('[data-field=result]').all())await field.fill('12');
+  const finish=page.locator('[data-action=finish]');
+  assert.equal(await finish.count(),2);
+  await finish.last().tap();
+  await waitForSave(page);
+  const completed=await snapshot(page);
+  assert.equal(completed.active,null);
+  assert.deepEqual(completed.history.find(w=>w.id===history[0].id),history[0]);
+  assert.deepEqual(completed.history.find(w=>w.id===active.id).items.map(item=>item.sets[0].result),['12','12','12']);
+  console.log('Offline history templates, active workout protection and bottom Finish passed');
   await page.locator('nav a[href="#workout"]').tap();
   await action('past');
   await add('builtin-001','5');

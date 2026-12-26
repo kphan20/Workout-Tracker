@@ -192,6 +192,10 @@ function editor(item,i,items){
   '<details '+(s.open?'open':'')+'><summary>Tempo, rest &amp; notes</summary><div class="fields">'+tempo.map(k=>field(k,k[0].toUpperCase()+k.slice(1)+' (s)')).join('')+'</div>'+field('rest','Rest (seconds)')+'<label>Notes<textarea data-field="notes" rows="2">'+esc(s.notes)+'</textarea></label></details></div>';
  }).join('')+button('addSet',icon('plus')+'Add set','soft wide',i)+'</section>';
 }
+function newWorkout(exerciseIds,name='Workout'){
+ return {id:store.sessionId(db),name,unit:db.unit,start:Date.now(),
+  items:exerciseIds.map(exerciseId=>({exerciseId,sets:[blank()]}))};
+}
 function active(w){
  const editing=w===db.edit?.draft;
  const plan=w.mode==='plan', past=editing||w.mode==='past';
@@ -199,10 +203,12 @@ function active(w){
  const when=plan||past?'<label>Workout date<input id="day" type="date" required '+
   (past?'max="'+localDay()+'"':'min="'+localDay()+'"')+' value="'+esc(w.day)+'"></label>':'';
  const duration=past?'<label>Duration in minutes (optional)<input id="duration" type="number" min="1" step="1" inputmode="numeric" value="'+esc(w.duration||'')+'"></label>':'';
- return '<div class="row"><h1>'+title+'</h1>'+button('finish',plan?'Save plan':past?'Save':'Finish','primary')+'</div>'+
+ const finishLabel=plan?'Save plan':past?'Save':'Finish';
+ return '<div class="row"><h1>'+title+'</h1>'+button('finish',finishLabel,'primary')+'</div>'+
   '<div class="stack"><label>Workout name<input id="name" maxlength="80" value="'+esc(w.name)+'"></label>'+when+duration+
   (plan?'<p>Set optional targets now. You can adjust them when you start.</p>':'')+
   w.items.map(editor).join('')+button('add',icon('plus')+'Add exercise','primary wide')+
+  button('finish',finishLabel,'primary wide')+
   button('discard',editing?'Cancel edits':plan?'Cancel plan changes':'Discard workout','wide')+'</div>';
 }
 function summary(item,unit){
@@ -214,7 +220,8 @@ function setSummary(item,unit){
 }
 function historyPage(){
  if(db.edit)return active(db.edit.draft);
- return '<h1>History</h1><div class="stack">'+(db.history.map((w,i)=>'<section class="card"><small>'+date(w.start)+(w.end>w.start?' · '+durationMinutes(w)+' min':'')+'</small><h2>'+esc(w.name)+'</h2><details><summary>'+w.items.length+' exercises · '+w.items.reduce((n,e)=>n+e.sets.length,0)+' sets</summary>'+w.items.map(e=>summary(e,w.unit)).join('')+'<div class="row">'+button('edit','Edit workout','soft',i)+button('delete','Delete workout','danger',i)+'</div>'+'</details></section>').join('')||'<p>Finished workouts will appear here.</p>')+'</div>';
+ return '<h1>History</h1><div class="stack">'+(db.history.map((w,i)=>'<section class="card"><small>'+date(w.start)+(w.end>w.start?' · '+durationMinutes(w)+' min':'')+'</small><h2>'+esc(w.name)+'</h2><details><summary>'+w.items.length+' exercises · '+w.items.reduce((n,e)=>n+e.sets.length,0)+' sets</summary>'+w.items.map(e=>summary(e,w.unit)).join('')+
+  button('template','Use as template','soft wide',i)+'<div class="row">'+button('edit','Edit workout','soft',i)+button('delete','Delete workout','danger',i)+'</div>'+'</details></section>').join('')||'<p>Finished workouts will appear here.</p>')+'</div>';
 }
 // Use device calendar days, including today, even across daylight saving changes.
 function progressHistory(){
@@ -659,7 +666,12 @@ document.onclick=event=>{
    if(confirm('Delete this planned workout?'))db.plans.splice(i,1);
    break;
   case 'start':
-   db.active={id:store.sessionId(db),name:i?i+' day':'Workout',unit:db.unit,start:Date.now(),items:(routines[i]||[]).map(number=>({exerciseId:'builtin-'+number,sets:[blank()]}))};
+   db.active=newWorkout((routines[i]||[]).map(number=>'builtin-'+number),i?i+' day':'Workout');
+   break;
+  case 'template':
+   if(db.active)return toast('Finish or discard your current workout first');
+   db.active=newWorkout(db.history[i].items.map(item=>item.exerciseId));
+   location.hash='workout';
    break;
   case 'addSet':{
    const sets=w.items[i].sets;
