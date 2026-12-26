@@ -72,10 +72,11 @@ module.exports=async function testReorder(browser,url,snapshot,waitForSave){
   await action('template');
   assert.deepEqual((await snapshot(page)).active,active);
   await page.locator('nav a[href="#workout"]').tap();
-  for(const field of await cards.locator('[data-field=result]').all())await field.fill('12');
+  for(let i=0;i<active.items.length;i++)await cards.nth(i).locator('[data-field=result]').fill('12');
   const finish=page.locator('[data-action=finish]');
   assert.equal(await finish.count(),2);
   await finish.last().tap();
+  await page.locator('main summary').first().waitFor();
   await waitForSave(page);
   const completed=await snapshot(page);
   assert.equal(completed.active,null);
